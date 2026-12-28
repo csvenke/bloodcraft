@@ -2,12 +2,60 @@
   lib,
   stdenv,
   fetchurl,
+  fetchFromGitHub,
+  runCommand,
   makeWrapper,
+  patchelf,
   clang,
+  git,
 }:
 
 let
   version = "0.0.22";
+  rev = "0d07ddcf89721ce27cff19f8a346029fc0f28937";
+
+  # Exact commit metadata for `rev` (from `git cat-file -p <rev>`), used to
+  # reconstruct the exact commit SHA offline from the deterministic tarball
+  # without using non-deterministic `fetchgit { leaveDotGit = true; }`.
+  commitParent = "2619ae2953e07b02dc79ca904986713dc3186031";
+  commitAuthor = "Kit Langton <kit.langton@gmail.com> 1798088573 +0000";
+  commitMessage = "release: prepare v0.0.22";
+
+  bloodSrc = fetchFromGitHub {
+    owner = "anomalyco";
+    repo = "blood";
+    inherit rev;
+    hash = "sha256-cKTClYp7lGg7g7yUDybvZFtJP488VRgGp9hx7z3NXhI=";
+  };
+
+  pkgMirror =
+    runCommand "blood-${version}-pkg-mirror.git"
+      {
+        nativeBuildInputs = [ git ];
+      }
+      ''
+        cp -r "${bloodSrc}" "$TMPDIR/src"
+        chmod -R u+w "$TMPDIR/src"
+        cd "$TMPDIR/src"
+        git init -q
+        git add -A
+        tree="$(git write-tree)"
+        commit="$(git hash-object -t commit -w --stdin <<EOF
+tree $tree
+parent ${commitParent}
+author ${commitAuthor}
+committer ${commitAuthor}
+
+${commitMessage}
+EOF
+)"
+        test "$commit" = "${rev}"
+        git update-ref "refs/tags/v${version}" "$commit"
+        git update-ref HEAD "$commit"
+        git clone --bare -q "$TMPDIR/src" "$out"
+        git -C "$out" update-ref "refs/tags/v${version}" "$commit"
+        git -C "$out" update-ref HEAD "$commit"
+      '';
 
   sources = {
     x86_64-linux = {
@@ -41,16 +89,45 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [
     makeWrapper
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [
+    patchelf
+    clang
   ];
 
-  # Blood validates std-store/sysroot.k2 against its own executable bytes
-  # (/proc/self/exe), so mutating the ELF with patchelf or strip breaks
-  # std-store loading. On NixOS, enable programs.nix-ld.enable for the
-  # standard glibc dynamic linker.
+  # We patch the ELF interpreter explicitly on Linux and rebuild std-store
+  # against the patched binary so Blood runs inside pure Nix build sandboxes
+  # (and on NixOS without nix-ld). Leave post-install fixup disabled so
+  # std-store's /proc/self/exe digest matches the installed binary.
   dontConfigure = true;
-  dontBuild = true;
   dontPatchELF = true;
   dontStrip = true;
+
+  buildPhase = ''
+    runHook preBuild
+
+    ${lib.optionalString stdenv.hostPlatform.isLinux ''
+      blood_bin="$PWD/blood"
+      chmod 0755 "$blood_bin"
+      patchelf --set-interpreter "$(cat "${stdenv.cc}/nix-support/dynamic-linker")" "$blood_bin"
+
+      export HOME="$TMPDIR/home"
+      export XDG_CACHE_HOME="$TMPDIR/home/.cache"
+      export BLOOD_CC="${clang}/bin/clang"
+      mkdir -p "$HOME" "$TMPDIR/std-store-rebuilt"
+
+      cp -r "${bloodSrc}" "$TMPDIR/blood-src"
+      chmod -R u+w "$TMPDIR/blood-src"
+      (
+        cd "$TMPDIR/blood-src"
+        "$blood_bin" build --std-store "$TMPDIR/std-store-rebuilt"
+      )
+      rm -rf std-store
+      mv "$TMPDIR/std-store-rebuilt" std-store
+    ''}
+
+    runHook postBuild
+  '';
 
   installPhase = ''
     runHook preInstall
@@ -67,6 +144,11 @@ stdenv.mkDerivation {
 
     runHook postInstall
   '';
+
+  passthru = {
+    inherit pkgMirror;
+    mirrorId = "a948e0a4bcb56f2d5d34c30dcbf9486f04fd9b066d1fc6bfe72ab50f6a1551a6";
+  };
 
   meta = {
     description = "The Blood programming language compiler and toolchain";

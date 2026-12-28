@@ -25,8 +25,9 @@
             _: app:
             callPackage ./nix/mkBloodApp.nix {
               inherit blood;
-              inherit (app) name entry;
+              inherit (app) name version entry;
               appDir = app.path;
+              allApps = discoveredApps;
             }
           ) discoveredApps;
           scripts = lib.packagesFromDirectoryRecursive {
@@ -40,6 +41,10 @@
         {
           packages = scripts // appPackages // {
             inherit blood;
+            default = pkgs.buildEnv {
+              name = "bloodworks";
+              paths = lib.attrValues appPackages;
+            };
           };
           devShells = {
             default = shell;

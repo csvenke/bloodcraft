@@ -31,14 +31,20 @@ let
       manifest = builtins.readFile (path + "/package.blood");
       parsedName = extractField "name" manifest;
       name = if parsedName != null then parsedName else dir;
+      parsedVersion = extractField "version" manifest;
+      version = if parsedVersion != null then parsedVersion else "0.1.0";
       parsedEntry = extractField "entry" manifest;
       entry = if parsedEntry != null then parsedEntry else "${name}.main";
+      parsedSrc = extractField "src" manifest;
+      srcDir = if parsedSrc != null then parsedSrc else "src";
     in
     lib.nameValuePair name {
       inherit
         name
+        version
         entry
         dir
+        srcDir
         path
         ;
     };

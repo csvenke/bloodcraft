@@ -1,13 +1,14 @@
 {
   lib,
-  writeShellApplication,
+  stdenv,
   blood,
   clang,
-  coreutils,
   git,
   name,
+  version ? "0.1.0",
   entry,
   appDir,
+  allApps ? { },
   workspaceRoot ? ../.,
 }:
 
@@ -28,40 +29,68 @@ let
       (lib.fileset.maybeMissing (workspaceRoot + "/package.lock"))
       (lib.fileset.maybeMissing (workspaceRoot + "/blood-lint.json"))
       (lib.fileset.fileFilter isBuildSource (workspaceRoot + "/pkg"))
+      (lib.fileset.fileFilter (file: file.name == "package.blood") (workspaceRoot + "/apps"))
       (lib.fileset.fileFilter isBuildSource appDir)
     ];
   };
+
+  otherApps = lib.filter (app: app.name != name) (lib.attrValues allApps);
+
+  stubOtherApps = lib.concatMapStringsSep "\n" (app: ''
+    other_src="apps/${app.dir}/${app.srcDir}"
+    mkdir -p "$other_src"
+    if [ -z "$(find "$other_src" -name '*.blood' -print -quit)" ]; then
+      printf 'namespace %s\n' "${app.name}" > "$other_src/_stub.blood"
+    fi
+  '') otherApps;
 in
-writeShellApplication {
-  inherit name;
-  runtimeInputs = [
+stdenv.mkDerivation {
+  pname = name;
+  inherit version;
+
+  inherit src;
+
+  nativeBuildInputs = [
     blood
     clang
-    coreutils
     git
   ];
-  text = ''
-    cache_root="''${XDG_CACHE_HOME:-$HOME/.cache}/bloodworks/${name}"
-    src_id="$(basename "${src}")"
-    bin_dir="$cache_root/$src_id"
-    bin="$bin_dir/${name}"
 
-    if [ ! -x "$bin" ]; then
-      mkdir -p "$bin_dir"
-      tmp="$(mktemp -d)"
-      trap 'rm -rf "$tmp"' EXIT
-      cp -r "${src}/." "$tmp/"
-      chmod -R u+w "$tmp"
-      (
-        cd "$tmp"
-        blood pkg fetch >&2
-        blood build "${entry}" --release -o "$bin.tmp.$$" >&2
-      )
-      mv "$bin.tmp.$$" "$bin"
-      rm -rf "$tmp"
-      trap - EXIT
-    fi
+  dontConfigure = true;
 
-    exec "$bin" "$@"
+  buildPhase = ''
+    runHook preBuild
+
+    export HOME="$TMPDIR/home"
+    export XDG_CACHE_HOME="$TMPDIR/home/.cache"
+    export BLOOD_CC="${clang}/bin/clang"
+    export BLOOD_STD_STORE="${blood}/libexec/blood/std-store"
+
+    # Seed Blood's offline git mirror for anomalyco/blood so `blood pkg fetch --offline`
+    # works cleanly inside the pure Nix build sandbox without network access.
+    mirror="$XDG_CACHE_HOME/blood/pkgs/git/${blood.mirrorId}.git"
+    mkdir -p "$(dirname "$mirror")"
+    cp -r "${blood.pkgMirror}" "$mirror"
+    chmod -R u+w "$mirror"
+
+    ${stubOtherApps}
+
+    blood pkg fetch --offline
+    blood build "${entry}" --release -o "${name}"
+
+    runHook postBuild
   '';
+
+  installPhase = ''
+    runHook preInstall
+
+    install -Dm755 "${name}" "$out/bin/${name}"
+
+    runHook postInstall
+  '';
+
+  meta = {
+    mainProgram = name;
+    platforms = blood.meta.platforms;
+  };
 }

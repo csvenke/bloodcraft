@@ -69,7 +69,7 @@ Releases are automated per-app via `release-please` (`.github/workflows/release.
 
 ## Upgrading Blood
 
-1. Update `version` and platform SHA-256 hashes in `nix/blood.nix`.
+1. Update `version`, platform SHA-256 hashes, and `bloodSrc` (`rev` + `hash`) in `nix/blood.nix`.
 2. Sync `.agents/skills/blood/` from `anomalyco/blood` at the matching release tag, and update the pinned version note above.
 3. Run `blood pkg fetch` to refresh `package.lock`, then fix any breaking changes across `pkg/*` and `apps/*`.
-4. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, and `nix flake check`.
+4. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, `nix build .#default`, and `nix flake check`.
