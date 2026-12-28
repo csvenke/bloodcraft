@@ -1,0 +1,66 @@
+# bloodworks
+
+Personal software factory monorepo where all software is written in the [Blood](https://github.com/anomalyco/blood) programming language.
+
+## Blood version & language reference
+
+- **Pinned toolchain:** Blood `v0.0.22` (defined in `nix/blood.nix`).
+- **Required reading before writing `.blood` code:** read `.agents/skills/blood/SKILL.md` (and `.agents/skills/blood/references/*.md` when hitting syntax, ownership, or error diagnostics). Blood is pre-alpha; never guess syntax or stdlib APIs from memory.
+
+## Repository layout
+
+```text
+workspace.blood          Root Blood workspace (`members: ["pkg/*", "apps/*"]`)
+package.lock             Shared workspace lockfile
+blood-lint.json          Workspace lint rules (`{"lexicon": true}`)
+flake.nix                Auto-discovers `apps/*` and exposes packages, scripts, devShell
+nix/
+  blood.nix              Pinned Blood toolchain derivation
+  discoverApps.nix       Auto-discovers apps from `apps/*/package.blood`
+  mkBloodApp.nix         Builds & caches runnable Nix packages for each app
+  shell.nix              Dev shell (`blood`, `clang`, `nixd`)
+  scripts/               `lint`, `test`, `build`, `benchmark`, `clean`
+apps/<name>/             Standalone software (each has `package.blood`, `README.md`, `src/`)
+pkg/<name>/              Shared internal Blood libraries (extract only on 2nd use)
+.agents/skills/blood/    Upstream Blood skill locked to `nix/blood.nix` version
+```
+
+## Architecture & coding conventions
+
+Follow the patterns established in `apps/dev/`:
+
+- **Boundary DI via Blood services:** define narrow `service` interfaces for side effects (`Discovery`, `Picker`, `Terminal`, etc.) and keep core domain logic and state transitions pure.
+- **Explicit capabilities:** declare the minimum `caps` and `ffi` needed in `apps/<name>/package.blood`. Transitive dependency `grants` are approved only at the root `workspace.blood`. Avoid `allow_ffi: true` unless genuinely required.
+- **CLI entrypoints:** prefer `@derive(cli.Command)` for command-line parsing.
+- **Colocated tests & benchmarks:** place `foo_tests.blood` and `foo_bench.blood` beside `foo.blood`.
+  - Test filesystem/I/O code hermetically with `provide { std.sys.MemFs }` and fake services.
+  - Add native `std.Tape` property tests for parsers, ranking/filtering, and invariants.
+  - Test TUIs headlessly with `tui.TestApp` when using `pkg/tui`.
+- **Zero-warning lints:** code must pass `blood check` and `blood lint` (with `{"lexicon": true}`) with zero warnings or advices.
+- **Shared libraries (`pkg/`):** keep code inside `apps/<name>/` until a second app needs it, then promote it to `pkg/<lib>/`.
+
+## Commands & verification gate
+
+Remember: **Nix flakes only see git-tracked files** — run `git add` on new files before running `nix` commands.
+
+- **Inner loop:** `nix run .#test` (or `blood test` inside `nix develop`, optionally scoped to a filter).
+- **Finish gate (run before considering any change done):**
+  1. `nix run .#lint` (or `nix run .#lint -- <app>` while iterating, then full workspace at the end)
+  2. `nix run .#test`
+  3. `nix run .#build` (or `nix run .#build -- <app>`)
+  4. `nix flake check` (when touching `flake.nix` or `nix/**`)
+
+## Adding a new app
+
+1. Create `apps/<name>/package.blood` with `name: "<name>"`, `src: "src"`, and `entry: "<name>.main"`.
+2. Add `apps/<name>/src/main.blood`, colocated `*_tests.blood`, and `apps/<name>/README.md`.
+3. Stage the new files with `git add` — `workspace.blood` and `flake.nix` auto-discover `apps/*` automatically (no edits to `flake.nix` needed).
+4. Add an entry to the apps table in the root `README.md`.
+5. Run the finish gate (`lint`, `test`, `build`, `nix run .#<name> -- --help` / `--version`).
+
+## Upgrading Blood
+
+1. Update `version` and platform SHA-256 hashes in `nix/blood.nix`.
+2. Sync `.agents/skills/blood/` from `anomalyco/blood` at the matching release tag, and update the pinned version note above.
+3. Run `blood pkg fetch` to refresh `package.lock`, then fix any breaking changes across `pkg/*` and `apps/*`.
+4. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, and `nix flake check`.

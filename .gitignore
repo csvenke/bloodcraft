@@ -1,0 +1,16 @@
+# Binaries
+dist/
+*.exe
+
+# Blood
+.blood/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+
+# Direnv
+!.envrc
