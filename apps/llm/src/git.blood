@@ -1,0 +1,87 @@
+namespace llm
+
+pub service Git {
+    fn staged_diff() -> str fails { Error }
+    fn diff_from_revision(revision: str) -> str fails { Error }
+    fn current_branch() -> str fails { Error }
+    fn default_branch() -> str fails { Error }
+    fn merge_base(base: str, head: str) -> str fails { Error }
+    fn diff_range(from: str, to: str) -> str fails { Error }
+    fn has_parent_commit() -> bool
+    fn has_upstream(branch: str) -> bool fails { Error }
+    fn push_with_upstream(branch: str) fails { Error }
+    fn commit(msg: str, amend: bool) fails { Error }
+}
+
+priv fn git_spec(move args: Vec<str>) -> CommandSpec {
+    CommandSpec { program: "git", args }
+}
+
+pub layer Git.Live: Git needs { std.sys.Process } {
+    fn staged_diff() -> str fails { Error } {
+        try { run_capture(git_spec(["diff", "--no-color", "--no-ext-diff", "--staged"]))? } catch {
+            Error.CommandFailed { command, detail } => fail .CommandFailed {
+                command: "getting staged diff (${command})",
+                detail,
+            },
+            err => fail err,
+        }
+    }
+
+    fn diff_from_revision(revision: str) -> str fails { Error } {
+        try { run_capture(git_spec(["diff", "--no-color", "--no-ext-diff", "--staged", revision.clone()]))? } catch {
+            Error.CommandFailed { command, detail } => fail .CommandFailed {
+                command: "getting diff from ${revision} (${command})",
+                detail,
+            },
+            err => fail err,
+        }
+    }
+
+    fn current_branch() -> str fails { Error } {
+        run_capture(git_spec(["branch", "--show-current"]))?
+    }
+
+    fn default_branch() -> str fails { Error } {
+        run_capture(git_spec([
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "refs/remotes/origin/HEAD",
+        ]))?
+    }
+
+    fn merge_base(base: str, head: str) -> str fails { Error } {
+        run_capture(git_spec(["merge-base", base.clone(), head.clone()]))?
+    }
+
+    fn diff_range(from: str, to: str) -> str fails { Error } {
+        run_capture(git_spec(["diff", "--no-color", "--no-ext-diff", "${from}..${to}"]))?
+    }
+
+    fn has_parent_commit() -> bool {
+        let outcome: Result<str, Error> = try run_capture(git_spec(["rev-parse", "--verify", "HEAD~1"]))
+        outcome.is_ok()
+    }
+
+    fn has_upstream(branch: str) -> bool fails { Error } {
+        let upstream = run_capture(git_spec([
+            "for-each-ref",
+            "--format=%(upstream:short)",
+            "refs/heads/${branch}",
+        ]))?
+        !upstream.is_empty()
+    }
+
+    fn push_with_upstream(branch: str) fails { Error } {
+        let _ = run_capture(git_spec(["push", "-u", "origin", "--", branch.clone()]))?
+    }
+
+    fn commit(msg: str, amend: bool) fails { Error } {
+        if amend {
+            run_interactive(git_spec(["commit", "--amend", "-m", msg.clone(), "-e"]))?
+        } else {
+            run_interactive(git_spec(["commit", "-m", msg.clone(), "-e"]))?
+        }
+    }
+}

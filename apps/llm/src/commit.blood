@@ -1,0 +1,81 @@
+namespace llm
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// Extracts the first issue key matching `[A-Z]+-\d+` from a branch name.
+pub fn extract_issue(branch: str) -> str {
+    let n = branch.len()
+    let i: u64 = 0
+
+    while i < n {
+        if is_ascii_upper(branch.byte(i)) {
+            let start = i
+            while i < n && is_ascii_upper(branch.byte(i)) {
+                i += 1
+            }
+            if i < n && branch.byte(i) == '-' {
+                let dash = i
+                i += 1
+                let digit_start = i
+                while i < n && is_ascii_digit(branch.byte(i)) {
+                    i += 1
+                }
+                if i > digit_start {
+                    return branch[start..i].clone()
+                }
+                i = dash + 1
+            }
+        } else {
+            i += 1
+        }
+    }
+
+    ""
+}
+
+pub fn build_commit_prompt(diff: str, branch: str) -> str {
+    if diff.is_empty() {
+        return ""
+    }
+
+    let issue = extract_issue(branch)
+    if !issue.is_empty() {
+        return "Branch: ${branch} (Issue: ${issue})\n\n${diff}"
+    }
+
+    diff.clone()
+}
+
+priv fn diff_for_commit(amend: bool) -> str needs { Git } fails { Error } {
+    if !amend || !Git.has_parent_commit() {
+        return Git.staged_diff()?
+    }
+    Git.diff_from_revision("HEAD~1")?
+}
+
+pub fn run_commit(amend: bool) needs { Provider, Git } fails { Error } {
+    let diff = diff_for_commit(amend)?
+
+    if diff.is_empty() {
+        if amend {
+            fail .NoChangesToAmend
+        }
+        fail .NoStagedChanges
+    }
+
+    let branch_res: Result<str, Error> = try Git.current_branch()
+    let branch = branch_res.ok() ?? ""
+    let prompt = build_commit_prompt(diff, branch)
+
+    let msg = Provider.complete(COMMIT_SYSTEM_PROMPT, prompt)?
+    if msg.trim().is_empty() {
+        fail .Api { message: "provider returned an empty commit message" }
+    }
+    Git.commit(msg, amend)?
+}

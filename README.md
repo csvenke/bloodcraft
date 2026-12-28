@@ -7,6 +7,7 @@ Personal software factory monorepo — all software written in the [Blood](https
 | App | Description | Install / Run |
 | --- | --- | --- |
 | [`dev`](apps/dev/) | Effortless project navigation for the terminal | `nix run github:csvenke/bloodworks#dev` |
+| [`llm`](apps/llm/) | Effortless LLM-assisted developer workflows for the terminal | `nix run github:csvenke/bloodworks#llm` |
 
 ## Development
 
@@ -27,8 +28,28 @@ nix run .#clean             # remove dist/ and .blood/
 nix run .#dev -- --version  # build (cached) and run an app directly
 ```
 
-## Installing an app with Nix
+## Installing with Nix
+
+Install **all** apps in the factory (`packages.default`):
+
+```bash
+nix profile add github:csvenke/bloodworks
+```
+
+Or install a single app:
 
 ```bash
 nix profile add github:csvenke/bloodworks#dev
+nix profile add github:csvenke/bloodworks#llm
+```
+
+Or consume from a Nix flake (e.g. dotfiles):
+
+```nix
+inputs.bloodworks = {
+  url = "github:csvenke/bloodworks";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# All apps: inputs.bloodworks.packages.${system}.default
+# One app:  inputs.bloodworks.packages.${system}.dev
 ```

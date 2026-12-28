@@ -21,6 +21,19 @@
           "path": "src/main.blood"
         }
       ]
+    },
+    "apps/llm": {
+      "component": "llm",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "package.blood"
+        },
+        {
+          "type": "generic",
+          "path": "src/main.blood"
+        }
+      ]
     }
   }
 }

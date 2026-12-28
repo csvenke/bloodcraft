@@ -1,0 +1,10 @@
+/// `llm`: effortless LLM-assisted developer workflows for the terminal, written in Blood.
+Package {
+    name: "llm"
+    version: "0.1.0" // x-release-please-version
+    src: "src"
+    entry: "llm.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,133 @@
+namespace llm
+
+priv const VERSION: str = "0.1.0" // x-release-please-version
+
+@derive(cli.Command, Copy, Eq, Show)
+pub enum GhCommand {
+    /// Create or update a GitHub pull request
+    Pr,
+}
+
+@derive(cli.Command, Eq, Show)
+pub enum Cli {
+    @cli.Command(root: true)
+    Root {
+        @cli.Command(short: "v", help: "print version")
+        version: bool,
+    },
+    /// Ask a question
+    Ask {
+        @cli.Command(
+            positional: true,
+            trailing_var_arg: true,
+            allow_hyphen_values: true,
+            value_name: "QUESTION",
+            help: "question to ask",
+        )
+        question: Vec<str>,
+    },
+    /// Draft a commit message from staged changes
+    Commit {
+        @cli.Command(short: "a", help: "amend the previous commit")
+        amend: bool,
+    },
+    /// GitHub-related commands
+    Gh(GhCommand),
+}
+
+pub fn llm_spec() -> cli.Spec {
+    let spec = cli.root("llm", "Effortless LLM-assisted developer workflows for the terminal")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["llm <command> [options]"])
+}
+
+priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${s}\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Error: ${e}")
+            1u8
+        },
+    }
+}
+
+priv fn dispatch(move cmd: Cli) -> str needs { Provider, Git, GitHub } fails { Error } {
+    match move cmd {
+        .Root { .. } => "",
+        .Ask { question } => run_ask(question.view_of())?,
+        .Commit { amend } => {
+            run_commit(amend)?
+            ""
+        },
+        .Gh(.Pr) => run_pr()?,
+    }
+}
+
+pub fn run_cli(args: [str], spinner: bool) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    http.Client,
+    std.tasks.Tasks,
+    Git,
+    GitHub,
+} {
+    let parsed = try { cli.parse_spec<Cli>(llm_spec(), args)? } catch {
+        u => return cli.report(move u),
+    }
+
+    if parsed is .Root { version } {
+        if version {
+            return write_line(VERSION)
+        }
+        let help = cli.help(llm_spec(), cli.ROOT_CMD, .Short)
+        let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(help)
+        match move outcome {
+            .Ok(_) | .Err(_) => (),
+        }
+        return 1u8
+    }
+
+    let config = try { resolve_by_api_key()? } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+            return 1u8
+        },
+    }
+
+    let out = try {
+        provide { Provider.Live(move config) } {
+            if spinner {
+                provide { Provider.WithSpinner } {
+                    dispatch(move parsed)?
+                }
+            } else {
+                dispatch(move parsed)?
+            }
+        }
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+            return 1u8
+        },
+    }
+
+    if out.is_empty() {
+        return 0u8
+    }
+    write_line(out)
+}
+
+pub fn main() -> u8 {
+    provide {
+        http.Client.Host,
+        http.Client.Retry(llm_retry_config()),
+        Git.Live,
+        GitHub.Live,
+    } {
+        let raw_args = std.os.args()
+        let show_spinner = std.sys.Stdio.is_tty(2)
+        run_cli(raw_args.view_of(), show_spinner)
+    }
+}
