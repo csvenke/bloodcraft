@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "ef2d148c2cb79eb2e5c2eadacd7e28bba3c54252",
+  "release-type": "simple",
+  "separate-pull-requests": true,
+  "include-component-in-tag": true,
+  "include-v-in-tag": true,
+  "tag-separator": "/",
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "packages": {
+    "apps/dev": {
+      "component": "dev",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "package.blood"
+        },
+        {
+          "type": "generic",
+          "path": "src/main.blood"
+        }
+      ]
+    }
+  }
+}

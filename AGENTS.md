@@ -52,11 +52,20 @@ Remember: **Nix flakes only see git-tracked files** — run `git add` on new fil
 
 ## Adding a new app
 
-1. Create `apps/<name>/package.blood` with `name: "<name>"`, `src: "src"`, and `entry: "<name>.main"`.
-2. Add `apps/<name>/src/main.blood`, colocated `*_tests.blood`, and `apps/<name>/README.md`.
-3. Stage the new files with `git add` — `workspace.blood` and `flake.nix` auto-discover `apps/*` automatically (no edits to `flake.nix` needed).
-4. Add an entry to the apps table in the root `README.md`.
-5. Run the finish gate (`lint`, `test`, `build`, `nix run .#<name> -- --help` / `--version`).
+1. Create `apps/<name>/package.blood` with `name: "<name>"`, `version: "0.1.0" // x-release-please-version`, `src: "src"`, and `entry: "<name>.main"`.
+2. Add `apps/<name>/src/main.blood` (annotate any `VERSION` constant with `// x-release-please-version`), colocated `*_tests.blood`, and `apps/<name>/README.md`.
+3. Register `apps/<name>` in `release-please-config.json` (with `component: "<name>"` and `extra-files`) and `.release-please-manifest.json`.
+4. Stage the new files with `git add` — `workspace.blood` and `flake.nix` auto-discover `apps/*` automatically (no edits to `flake.nix` needed).
+5. Add an entry to the apps table in the root `README.md`.
+6. Run the finish gate (`lint`, `test`, `build`, `nix run .#<name> -- --help` / `--version`).
+
+## Releases
+
+Releases are automated per-app via `release-please` (`.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`):
+
+- Use Conventional Commits (`feat:`, `fix:`, `feat!:`). Only `apps/*` are versioned; `pkg/*` libraries are internal and ship statically inside whichever apps next release.
+- `release-please` opens one Release PR per changed app, updating `apps/<name>/CHANGELOG.md`, `package.blood`, and any `// x-release-please-version`-annotated source files.
+- Merging a Release PR creates tag `<app>/v<version>`, creates the GitHub Release, and triggers the `publish` job to build and upload the Linux release tarball + `.sha256`.
 
 ## Upgrading Blood
 

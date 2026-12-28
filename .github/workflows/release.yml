@@ -1,0 +1,82 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      matrix: ${{ steps.build-matrix.outputs.matrix }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build release matrix
+        id: build-matrix
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          RELEASE_OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          matrix="$(jq -cn --argjson outputs "$RELEASE_OUTPUTS" '
+            ($outputs.paths_released | fromjson)
+            | map({
+                path: .,
+                app: (split("/") | last),
+                tag_name: $outputs["\(.)--tag_name"],
+                version: $outputs["\(.)--version"]
+              })
+          ')"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.release-please.outputs.matrix) }}
+        target:
+          - os: ubuntu-latest
+            label: linux-x86_64
+    runs-on: ${{ matrix.target.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.release.tag_name }}
+
+      - uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Verify app
+        env:
+          APP: ${{ matrix.release.app }}
+        run: |
+          nix run .#lint -- "$APP"
+          nix run .#test -- "$APP"
+
+      - name: Build release binary
+        env:
+          APP: ${{ matrix.release.app }}
+        run: nix run .#build -- "$APP" --release
+
+      - name: Package and upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP: ${{ matrix.release.app }}
+          VERSION: ${{ matrix.release.version }}
+          TAG: ${{ matrix.release.tag_name }}
+          TARGET: ${{ matrix.target.label }}
+        run: |
+          archive="${APP}-${VERSION}-${TARGET}.tar.gz"
+          tar -czf "dist/${archive}" -C dist "${APP}"
+          (cd dist && sha256sum "${archive}" > "${archive}.sha256")
+          gh release upload "$TAG" "dist/${archive}" "dist/${archive}.sha256" --clobber

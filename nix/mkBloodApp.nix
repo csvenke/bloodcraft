@@ -55,7 +55,7 @@ writeShellApplication {
       (
         cd "$tmp"
         blood pkg fetch >&2
-        blood build "${entry}" -o "$bin.tmp.$$" >&2
+        blood build "${entry}" --release -o "$bin.tmp.$$" >&2
       )
       mv "$bin.tmp.$$" "$bin"
       rm -rf "$tmp"
