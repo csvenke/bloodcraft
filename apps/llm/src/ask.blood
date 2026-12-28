@@ -1,0 +1,10 @@
+namespace llm
+
+pub fn run_ask(args: [str]) -> str needs { Provider } fails { Error } {
+    if args.is_empty() {
+        fail .Usage { message: "usage: llm ask <question>" }
+    }
+
+    let question = std.text.join(args.to_vec(), " ")
+    Provider.complete("", question)?
+}

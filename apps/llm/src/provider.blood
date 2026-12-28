@@ -1,0 +1,314 @@
+namespace llm
+
+priv const REQUEST_TIMEOUT_MS: u64 = 90_000
+priv const RETRY_ATTEMPTS: u64 = 3
+priv const RETRY_BASE_MS: u64 = 250
+priv const RETRY_MAX_DELAY_MS: u64 = 4_000
+priv const RETRY_DEADLINE_MS: u64 = 120_000
+priv const MAX_ERROR_BODY_BYTES: u64 = 500
+priv const SPINNER_INTERVAL_MS: i64 = 500
+priv const ANTHROPIC_MAX_TOKENS: u64 = 4096
+priv const ANTHROPIC_VERSION: str = "2023-06-01"
+
+@derive(Copy, Eq, Show)
+pub enum ProviderKind {
+    OpenRouter,
+    OpencodeZen,
+    Anthropic,
+    OpenAI,
+}
+
+/// Resolved provider configuration. Intentionally omits `@derive(Show)` so `api_key`
+/// cannot be printed accidentally in logs or error diagnostics.
+@derive(Eq)
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    pub endpoint: str,
+    pub model: str,
+    pub api_key: str,
+}
+
+/// Exponential backoff + jitter retry policy for transient LLM HTTP failures
+/// (`408`/`425`/`429`/`500`/`502`/`503`/`504` and transient transport errors).
+/// `retry_non_idempotent: true` is intentional: LLM completion POSTs are stateless
+/// read-like requests with no server-side mutation beyond token usage.
+pub fn llm_retry_config() -> http.RetryConfig {
+    http.RetryConfig.backoff(http.BackoffOptions {
+        attempts: RETRY_ATTEMPTS,
+        base_ms: RETRY_BASE_MS,
+        max_delay_ms: RETRY_MAX_DELAY_MS,
+        deadline_ms: .Some(RETRY_DEADLINE_MS),
+        retry_non_idempotent: true,
+        respect_retry_after: true,
+    })
+}
+
+pub fn resolve_by_api_key() -> ProviderConfig needs { std.sys.Env } fails { Error } {
+    if std.sys.Env.var_non_empty("OPENROUTER_API_KEY") is .Some(api_key) {
+        return ProviderConfig {
+            kind: .OpenRouter,
+            endpoint: "https://openrouter.ai/api/v1/chat/completions",
+            model: "anthropic/claude-haiku-4.5",
+            api_key,
+        }
+    }
+
+    if std.sys.Env.var_non_empty("OPENCODE_ZEN_API_KEY") is .Some(api_key) {
+        return ProviderConfig {
+            kind: .OpencodeZen,
+            endpoint: "https://opencode.ai/zen/v1/messages",
+            model: "claude-haiku-4-5",
+            api_key,
+        }
+    }
+
+    if std.sys.Env.var_non_empty("ANTHROPIC_API_KEY") is .Some(api_key) {
+        return ProviderConfig {
+            kind: .Anthropic,
+            endpoint: "https://api.anthropic.com/v1/messages",
+            model: "claude-haiku-4-5",
+            api_key,
+        }
+    }
+
+    if std.sys.Env.var_non_empty("OPENAI_API_KEY") is .Some(api_key) {
+        return ProviderConfig {
+            kind: .OpenAI,
+            endpoint: "https://api.openai.com/v1/chat/completions",
+            model: "gpt-4o-mini",
+            api_key,
+        }
+    }
+
+    fail .NoApiKey
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Message {
+    pub role: str,
+    pub content: str,
+}
+
+@derive(std.Json)
+priv struct OpenAiRequest {
+    model: str,
+    messages: Vec<Message>,
+}
+
+@derive(std.Json)
+priv struct OpenAiMessage {
+    content: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct OpenAiChoice {
+    message: OpenAiMessage = OpenAiMessage {},
+}
+
+@derive(std.Json)
+priv struct ApiErrorPayload {
+    message: str = "",
+}
+
+@derive(std.Json)
+priv struct OpenAiResponse {
+    choices: Vec<OpenAiChoice> = [],
+    error: Option<ApiErrorPayload>,
+}
+
+@derive(std.Json)
+priv struct AnthropicRequest {
+    model: str,
+    max_tokens: u64,
+    @std.Json(omit_empty: true)
+    system: str,
+    messages: Vec<Message>,
+}
+
+@derive(std.Json)
+priv struct AnthropicContentBlock {
+    text: str = "",
+}
+
+@derive(std.Json)
+priv struct AnthropicResponse {
+    content: Vec<AnthropicContentBlock> = [],
+    error: Option<ApiErrorPayload>,
+}
+
+pub fn build_openai_messages(system: str, user_msg: str) -> Vec<Message> {
+    let msgs: Vec<Message> = Vec.with_capacity(2)
+    if !system.is_empty() {
+        msgs.push(Message { role: "system", content: system.clone() })
+    }
+    msgs.push(Message { role: "user", content: user_msg.clone() })
+    msgs
+}
+
+priv fn format_client_error(err: http.ClientError) -> str {
+    match err {
+        .Request { url, kind, .. } => "request to ${url} failed: ${kind}",
+        .Response { status, kind, .. } => "response ${status} failed: ${kind}",
+    }
+}
+
+pub fn truncate_error_body(body: str, max_bytes: u64) -> str {
+    if body.len() <= max_bytes {
+        return body.clone()
+    }
+    let cut = body.floor_char_boundary(max_bytes)
+    let out = body[0..cut].clone()
+    out.push("...")
+    out
+}
+
+priv fn execute_post(move req: http.ClientRequest) -> str needs { http.Client } fails { Error } {
+    let timed = req.with_timeout(http.ClientTimeout {
+        connect_ms: 10_000,
+        headers_ms: REQUEST_TIMEOUT_MS,
+        total_ms: REQUEST_TIMEOUT_MS,
+        idle_ms: REQUEST_TIMEOUT_MS,
+    })
+
+    let resp = try { http.Client.execute(timed)? } catch {
+        err => fail .Network { detail: format_client_error(err) },
+    }
+
+    let body_text = try { resp.text()? } catch {
+        err => fail .Network { detail: format_client_error(err) },
+    }
+
+    if resp.status != 200u16 {
+        fail .Http {
+            status: resp.status,
+            body: truncate_error_body(body_text, MAX_ERROR_BODY_BYTES),
+        }
+    }
+
+    body_text
+}
+
+priv fn complete_openai(config: ProviderConfig, system: str, user_msg: str) -> str needs { http.Client } fails { Error } {
+    let payload = OpenAiRequest {
+        model: config.model.clone(),
+        messages: build_openai_messages(system, user_msg),
+    }
+
+    let req = try {
+        http.ClientRequest.post(config.endpoint)
+            .with_json(payload)
+            .with_bearer(config.api_key)?
+    } catch {
+        err => fail .InvalidHeader { detail: "${err}" },
+    }
+
+    let body = execute_post(move req)?
+    let parsed = try { std.json.decode<OpenAiResponse>(body)? } catch {
+        err => fail .Parse { detail: "${err}" },
+    }
+
+    if parsed.error is .Some(api_err) {
+        fail .Api { message: api_err.message }
+    }
+
+    if parsed.choices.get_view(0) is .Some(choice) {
+        return choice.message.content.clone() ?? ""
+    }
+
+    ""
+}
+
+priv fn complete_anthropic(config: ProviderConfig, system: str, user_msg: str) -> str needs { http.Client } fails { Error } {
+    let payload = AnthropicRequest {
+        model: config.model.clone(),
+        max_tokens: ANTHROPIC_MAX_TOKENS,
+        system: system.clone(),
+        messages: [Message { role: "user", content: user_msg.clone() }],
+    }
+
+    let req = try {
+        http.ClientRequest.post(config.endpoint)
+            .with_json(payload)
+            .with_header("x-api-key", config.api_key)?
+            .with_header("anthropic-version", ANTHROPIC_VERSION)?
+    } catch {
+        err => fail .InvalidHeader { detail: "${err}" },
+    }
+
+    let body = execute_post(move req)?
+    let parsed = try { std.json.decode<AnthropicResponse>(body)? } catch {
+        err => fail .Parse { detail: "${err}" },
+    }
+
+    if parsed.error is .Some(api_err) {
+        fail .Api { message: api_err.message }
+    }
+
+    for block in parsed.content {
+        if !block.text.is_empty() {
+            return block.text.clone()
+        }
+    }
+
+    ""
+}
+
+pub fn complete_with_config(config: ProviderConfig, system: str, user_msg: str) -> str needs { http.Client } fails { Error } {
+    match config.kind {
+        .OpenRouter | .OpenAI => complete_openai(config, system, user_msg)?,
+        .OpencodeZen | .Anthropic => complete_anthropic(config, system, user_msg)?,
+    }
+}
+
+pub shareable service Provider {
+    fn complete(system: str, user_msg: str) -> str fails { Error }
+}
+
+pub layer Provider.Live(move config: ProviderConfig): Provider needs { http.Client } {
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        complete_with_config(config, system, user_msg)?
+    }
+}
+
+priv fn call_provider_result(system: str, user_msg: str) -> Result<str, Error> needs { Provider } {
+    try Provider.complete(system, user_msg)
+}
+
+priv fn spin_until_cancelled() -> Result<str, Error> needs { std.sys.Stdio, std.tasks.Tasks } {
+    loop {
+        try { std.tasks.sleep(std.time.millis(SPINNER_INTERVAL_MS))? } catch {
+            std.tasks.Cancelled {} => break,
+        }
+        let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(".")
+        match move outcome {
+            .Ok(_) | .Err(_) => (),
+        }
+    }
+    Result.Err(Error.Network { detail: "cancelled" })
+}
+
+/// Runs `Provider.complete` while printing progress dots to stderr every 500ms,
+/// then appends a trailing newline once complete.
+pub fn complete_with_spinner(system: str, user_msg: str) -> str needs {
+    Provider,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+} fails { Error } {
+    let result: Result<str, Error> = race {
+        { call_provider_result(system, user_msg) },
+        { spin_until_cancelled() },
+    }
+
+    std.sys.Stdio.eprintln("")
+    match move result {
+        .Ok(text) => text,
+        .Err(err) => fail err,
+    }
+}
+
+/// Middleware layer that wraps any `Provider` with stderr progress dots.
+pub layer Provider.WithSpinner: Provider needs { Provider, std.sys.Stdio, std.tasks.Tasks } {
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        complete_with_spinner(system, user_msg)?
+    }
+}

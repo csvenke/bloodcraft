@@ -1,0 +1,232 @@
+namespace llm
+
+priv struct StubCommitGitState {
+    staged_diff: str = "",
+    rev_diff: str = "",
+    branch: str = "",
+    has_parent: bool = false,
+    fail_commit: bool = false,
+    committed_msg: Option<str> = .None,
+    committed_amend: bool = false,
+    used_revision: Option<str> = .None,
+}
+
+priv layer StubCommitGit(state: std.sync.Shared<std.sync.Mutex<StubCommitGitState>>): Git {
+    fn staged_diff() -> str fails { Error } {
+        std.sync.Shared.with_mutex(state) { s => s.staged_diff.clone() }
+    }
+
+    fn diff_from_revision(revision: str) -> str fails { Error } {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.used_revision = .Some(revision.clone())
+            s.rev_diff.clone()
+        }
+    }
+
+    fn current_branch() -> str fails { Error } {
+        std.sync.Shared.with_mutex(state) { s => s.branch.clone() }
+    }
+
+    fn default_branch() -> str fails { Error } { "" }
+    fn merge_base(_base: str, _head: str) -> str fails { Error } { "" }
+    fn diff_range(_from: str, _to: str) -> str fails { Error } { "" }
+
+    fn has_parent_commit() -> bool {
+        std.sync.Shared.with_mutex(state) { s => s.has_parent }
+    }
+
+    fn has_upstream(_branch: str) -> bool fails { Error } { false }
+    fn push_with_upstream(_branch: str) fails { Error } {}
+
+    fn commit(msg: str, amend: bool) fails { Error } {
+        let should_fail = std.sync.Shared.with_mutex(state) { mut s =>
+            s.committed_msg = .Some(msg.clone())
+            s.committed_amend = amend
+            s.fail_commit
+        }
+        if should_fail {
+            fail .CommandFailed { command: "git commit", detail: "commit failed" }
+        }
+    }
+}
+
+priv layer FixedCommitProvider(move reply: str): Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        reply.clone()
+    }
+}
+
+priv layer ErrCommitProvider: Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        fail .Api { message: "API error" }
+    }
+}
+
+priv fn pick_upper(mut t: std.Tape, min_len: u64, max_len: u64) -> str {
+    let len = min_len + t.pick(max_len - min_len + 1)
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        b.push_byte((65 + t.pick(26)).to_u8())
+    }
+    b.to_str() ?? "A"
+}
+
+priv fn pick_lower_segment(mut t: std.Tape, max_len: u64) -> str {
+    let alphabet: [u8; 29] = [
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+        '-', '/', '_',
+    ]
+    let len = t.pick(max_len + 1)
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        b.push_byte(alphabet[t.pick(29)])
+    }
+    b.to_str() ?? ""
+}
+
+test "extract_issue finds JIRA-style keys in branch names" {
+    assert extract_issue("feature/PROJ-123-add-feature") == "PROJ-123"
+    assert extract_issue("feature/add-feature") == ""
+    assert extract_issue("ABC-1/DEF-2") == "ABC-1"
+    assert extract_issue("BAD-x/OK-42") == "OK-42"
+    assert extract_issue("lowercase-123") == ""
+}
+
+test "prop: extract_issue finds arbitrary injected uppercase-digit key" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let left = pick_lower_segment(mut random, 12)
+    let right = pick_lower_segment(mut random, 12)
+    let letters = pick_upper(mut random, 1, 6)
+    let num = random.pick(99_999) + 1
+    let key = "${letters}-${num}"
+    let branch = "${left}/${key}-${right}"
+    assert extract_issue(branch) == key
+}
+
+test "prop: extract_issue returns empty for arbitrary lowercase-and-digit branches" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let a = pick_lower_segment(mut random, 16)
+    let b = pick_lower_segment(mut random, 16)
+    let num = random.pick(9999)
+    assert extract_issue("${a}${num}${b}") == ""
+}
+
+test "build_commit_prompt includes branch and issue when present" {
+    assert build_commit_prompt("diff", "feature/PROJ-123-add-feature") == "Branch: feature/PROJ-123-add-feature (Issue: PROJ-123)\n\ndiff"
+    assert build_commit_prompt("diff", "feature/add-feature") == "diff"
+    assert build_commit_prompt("", "main") == ""
+}
+
+test "run_commit runs staged diff and commits generated message" {
+    let state = std.sync.Shared.new_mutex(StubCommitGitState {
+        staged_diff: "some changes",
+        branch: "feature/PROJ-123-fix",
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide {
+        FixedCommitProvider("fix: resolve bug"),
+        StubCommitGit(state),
+    } {
+        run_commit(false)?
+    }
+
+    let final = std.sync.Shared.with_mutex(state) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert final.committed_msg == .Some("fix: resolve bug")
+    assert !final.committed_amend
+}
+
+test "run_commit amend uses HEAD~1 when parent exists and falls back otherwise" {
+    let with_parent = std.sync.Shared.new_mutex(StubCommitGitState {
+        rev_diff: "amend diff",
+        branch: "master",
+        has_parent: true,
+    })
+    defer std.sync.Shared.release_mutex(move with_parent)
+
+    provide {
+        FixedCommitProvider("feat: amended"),
+        StubCommitGit(with_parent),
+    } {
+        run_commit(true)?
+    }
+
+    let s1 = std.sync.Shared.with_mutex(with_parent) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert s1.used_revision == .Some("HEAD~1")
+    assert s1.committed_amend
+    assert s1.committed_msg == .Some("feat: amended")
+
+    let no_parent = std.sync.Shared.new_mutex(StubCommitGitState {
+        staged_diff: "initial diff",
+        branch: "master",
+        has_parent: false,
+    })
+    defer std.sync.Shared.release_mutex(move no_parent)
+
+    provide {
+        FixedCommitProvider("feat: root commit"),
+        StubCommitGit(no_parent),
+    } {
+        run_commit(true)?
+    }
+
+    let s2 = std.sync.Shared.with_mutex(no_parent) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert s2.used_revision == .None
+    assert s2.committed_amend
+}
+
+test "run_commit fails on empty diff, provider error, and git commit error" {
+    let empty = std.sync.Shared.new_mutex(StubCommitGitState {})
+    defer std.sync.Shared.release_mutex(move empty)
+
+    provide {
+        FixedCommitProvider("unused"),
+        StubCommitGit(empty),
+    } {
+        let r1: Result<(), Error> = try run_commit(false)
+        assert r1.err() == .Some(.NoStagedChanges)
+
+        let r2: Result<(), Error> = try run_commit(true)
+        assert r2.err() == .Some(.NoChangesToAmend)
+    }
+
+    let has_diff = std.sync.Shared.new_mutex(StubCommitGitState {
+        staged_diff: "changes",
+        branch: "master",
+        fail_commit: true,
+    })
+    defer std.sync.Shared.release_mutex(move has_diff)
+
+    provide {
+        ErrCommitProvider,
+        StubCommitGit(has_diff),
+    } {
+        let r3: Result<(), Error> = try run_commit(false)
+        assert r3.err() == .Some(.Api { message: "API error" })
+    }
+
+    provide {
+        FixedCommitProvider("feat: test"),
+        StubCommitGit(has_diff),
+    } {
+        let r4: Result<(), Error> = try run_commit(false)
+        assert r4.is_err()
+    }
+
+    let empty_reply = std.sync.Shared.new_mutex(StubCommitGitState {
+        staged_diff: "changes",
+        branch: "master",
+    })
+    defer std.sync.Shared.release_mutex(move empty_reply)
+
+    provide {
+        FixedCommitProvider("   \n  "),
+        StubCommitGit(empty_reply),
+    } {
+        let r5: Result<(), Error> = try run_commit(false)
+        assert r5.err() == .Some(.Api { message: "provider returned an empty commit message" })
+    }
+    let s5 = std.sync.Shared.with_mutex(empty_reply) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert s5.committed_msg == .None
+}

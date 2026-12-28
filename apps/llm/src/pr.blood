@@ -1,0 +1,167 @@
+namespace llm
+
+@derive(Eq, Show)
+pub struct PullRequest {
+    pub title: str,
+    pub body: str,
+}
+
+pub fn build_pr_prompt(diff: str, branch: str, base: str) -> str {
+    if diff.is_empty() {
+        return ""
+    }
+    "Branch: ${branch}\nBase: ${base}\n\n${diff}"
+}
+
+priv fn find_last_from(haystack: str, needle: str, start: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let pos = start
+    loop {
+        let next_res: Result<u64, NotFound> = try haystack.find_from(needle, pos)
+        if next_res.ok() is .Some(idx) {
+            found = .Some(idx)
+            pos = idx + needle.len()
+        } else {
+            break
+        }
+    }
+    found
+}
+
+pub fn parse_pull_request(raw: str) -> PullRequest fails { Error } {
+    let title_open = "<title>"
+    let title_close = "</title>"
+    let body_open = "<body>"
+    let body_close = "</body>"
+
+    let t_start = try { raw.find(title_open)? } catch {
+        NotFound {} => fail .ParsePr { detail: "expected <title> and <body> tags in provider response" },
+    }
+    let t_content_start = t_start + title_open.len()
+
+    let t_end = try { raw.find_from(title_close, t_content_start)? } catch {
+        NotFound {} => fail .ParsePr { detail: "expected <title> and <body> tags in provider response" },
+    }
+    let after_title = t_end + title_close.len()
+
+    let b_start = try { raw.find_from(body_open, after_title)? } catch {
+        NotFound {} => fail .ParsePr { detail: "expected <title> and <body> tags in provider response" },
+    }
+    if !raw[after_title..b_start].trim().is_empty() {
+        fail .ParsePr { detail: "expected <title> and <body> tags in provider response" }
+    }
+    let b_content_start = b_start + body_open.len()
+
+    let .Some(b_end) = find_last_from(raw, body_close, b_content_start) else {
+        fail .ParsePr { detail: "expected <title> and <body> tags in provider response" }
+    }
+
+    let title = raw[t_content_start..t_end].trim()
+    let body = raw[b_content_start..b_end].trim()
+
+    if title.is_empty() {
+        fail .ParsePr { detail: "generated pull request title is empty" }
+    }
+    if body.is_empty() {
+        fail .ParsePr { detail: "generated pull request body is empty" }
+    }
+
+    PullRequest { title, body }
+}
+
+pub fn resolve_base_branch() -> (str, str) needs { Git } fails { Error } {
+    let candidates: Vec<str> = []
+
+    let default_res: Result<str, Error> = try Git.default_branch()
+    if default_res.ok() is .Some(default_branch) {
+        if !default_branch.is_empty() {
+            candidates.push(default_branch)
+        }
+    }
+
+    let fallbacks: [str; 4] = ["origin/main", "origin/master", "main", "master"]
+    for fb in fallbacks {
+        if !candidates.contains(fb) {
+            candidates.push(fb.clone())
+        }
+    }
+
+    for candidate in candidates.view_of() {
+        let mb_res: Result<str, Error> = try Git.merge_base(candidate, "HEAD")
+        if mb_res.ok() is .Some(mb) {
+            if !mb.is_empty() {
+                return (candidate.clone(), mb)
+            }
+        }
+    }
+
+    fail .BaseBranchNotFound { candidates }
+}
+
+pub fn generate_pull_request(branch: str) -> PullRequest needs { Provider, Git, GitHub } fails { Error } {
+    if !GitHub.has_gh_cli() {
+        fail .MissingGhCli
+    }
+
+    let (base, merge_base) = resolve_base_branch()?
+    let diff = try { Git.diff_range(merge_base, "HEAD")? } catch {
+        Error.CommandFailed { command, detail } => fail .CommandFailed {
+            command: "getting diff context from merge-base (${command})",
+            detail,
+        },
+        err => fail err,
+    }
+
+    if diff.trim().is_empty() {
+        fail .EmptyDiff { base }
+    }
+
+    let effective_branch = if branch.is_empty() { "HEAD" } else { branch.clone() }
+    let prompt = build_pr_prompt(diff, effective_branch, base)
+
+    let raw = Provider.complete(PR_SYSTEM_PROMPT, prompt)?
+    parse_pull_request(raw)?
+}
+
+pub fn create_or_update_pr(pr: PullRequest, branch: str) -> str needs { Git, GitHub } fails { Error } {
+    if pr.title.trim().is_empty() {
+        fail .InvalidPr { detail: "pull request title is required" }
+    }
+    if pr.body.trim().is_empty() {
+        fail .InvalidPr { detail: "pull request body is required" }
+    }
+
+    if !branch.is_empty() {
+        let has_up = try { Git.has_upstream(branch)? } catch {
+            Error.CommandFailed { command, detail } => fail .CommandFailed {
+                command: "checking upstream (${command})",
+                detail,
+            },
+            err => fail err,
+        }
+
+        if !has_up {
+            try { Git.push_with_upstream(branch)? } catch {
+                Error.CommandFailed { command, detail } => fail .CommandFailed {
+                    command: "pushing branch (${command})",
+                    detail,
+                },
+                err => fail err,
+            }
+        }
+    }
+
+    if GitHub.pr_exists() {
+        GitHub.pr_edit(pr.title, pr.body)?
+        return "Pull request updated successfully"
+    }
+
+    GitHub.pr_create(pr.title, pr.body)?
+}
+
+pub fn run_pr() -> str needs { Provider, Git, GitHub } fails { Error } {
+    let branch_res: Result<str, Error> = try Git.current_branch()
+    let branch = branch_res.ok() ?? ""
+    let pr = generate_pull_request(branch)?
+    create_or_update_pr(pr, branch)?
+}

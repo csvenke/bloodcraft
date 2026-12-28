@@ -5,5 +5,8 @@ Workspace {
     members: ["pkg/*", "apps/*"]
     grants: [
         Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

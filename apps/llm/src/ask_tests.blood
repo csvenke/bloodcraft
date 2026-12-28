@@ -1,0 +1,65 @@
+namespace llm
+
+priv struct RecordedAsk {
+    system: str = "",
+    user_msg: str = "",
+}
+
+priv layer StubAskProvider(
+    move reply: str,
+    log: std.sync.Shared<std.sync.Mutex<RecordedAsk>>,
+): Provider {
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        std.sync.Shared.with_mutex(log) { mut rec =>
+            rec.system = system.clone()
+            rec.user_msg = user_msg.clone()
+        }
+        reply.clone()
+    }
+}
+
+priv layer FailingAskProvider: Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        fail .Network { detail: "network error" }
+    }
+}
+
+test "run_ask joins args and returns provider response" {
+    let log = std.sync.Shared.new_mutex(RecordedAsk {})
+    defer std.sync.Shared.release_mutex(move log)
+
+    provide { StubAskProvider("Blood is a systems language.", log) } {
+        let out = run_ask(["what", "is", "Blood?"])?
+        assert out == "Blood is a systems language."
+    }
+
+    let rec = std.sync.Shared.with_mutex(log) { mut r => std.mem.replace(mut r, RecordedAsk {}) }
+    assert rec.system == ""
+    assert rec.user_msg == "what is Blood?"
+}
+
+test "run_ask handles single word and empty response" {
+    let log = std.sync.Shared.new_mutex(RecordedAsk {})
+    defer std.sync.Shared.release_mutex(move log)
+
+    provide { StubAskProvider("", log) } {
+        assert run_ask(["test"])? == ""
+    }
+}
+
+test "run_ask fails with usage when no args are provided" {
+    let log = std.sync.Shared.new_mutex(RecordedAsk {})
+    defer std.sync.Shared.release_mutex(move log)
+
+    provide { StubAskProvider("unused", log) } {
+        let res: Result<str, Error> = try run_ask([])
+        assert res == .Err(.Usage { message: "usage: llm ask <question>" })
+    }
+}
+
+test "run_ask propagates provider error" {
+    provide { FailingAskProvider } {
+        let res: Result<str, Error> = try run_ask(["hello"])
+        assert res == .Err(.Network { detail: "network error" })
+    }
+}
