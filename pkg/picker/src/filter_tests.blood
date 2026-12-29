@@ -1,5 +1,10 @@
 namespace picker
 
+priv fn filter(items: [Item], query: str) -> Vec<Item> {
+    let indices = filter_indices(items, query)
+    [items[i].clone() for i in indices]
+}
+
 priv fn fuzzy_score(query: str, target: str) -> Option<i64> {
     let m = fuzzy.Matcher.new(.Insensitive)
     m.score_only(query, target)
