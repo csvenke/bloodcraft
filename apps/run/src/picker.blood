@@ -29,7 +29,9 @@ pub layer Picker.Live: Picker needs {
             }
             for t in tasks
         ]
-        let chosen = try { picker.run(items.view_of(), picker.Config { title: "Run" })? } catch {
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Run", compact: true })?
+        } catch {
             picker.Error.Io { detail } => fail .Io { detail },
         }
         match chosen {
