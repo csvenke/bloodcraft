@@ -441,7 +441,7 @@ pub fn cmd_migrate(cwd: str, no_nix: bool) -> Output needs { std.sys.Fs, Git, To
             Git.checkout_file(nix_dir, "flake.lock")?
         }
         Tools.nix_flake_update(nix_dir)?
-        notes.push("Devkit updated")
+        notes.push("Nix flake updated")
     }
 
     notes.push("Migration complete")

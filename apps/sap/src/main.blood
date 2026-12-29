@@ -15,7 +15,7 @@ pub enum Cli {
         name: str,
         @cli.Command(short: "b", default: "master", value_name: "BRANCH", help: "initial default branch name")
         branch: str,
-        @cli.Command(help: "skip creating the nix devkit worktree")
+        @cli.Command(help: "skip creating the nix worktree")
         no_nix: bool,
         @cli.Command(short: "p", help: "print created worktree path to stdout")
         print_path: bool,
@@ -26,7 +26,7 @@ pub enum Cli {
         url: str,
         @cli.Command(positional: true, value_name: "DIR", help: "optional target directory name")
         dir: Option<str>,
-        @cli.Command(help: "skip creating the nix devkit worktree")
+        @cli.Command(help: "skip creating the nix worktree")
         no_nix: bool,
         @cli.Command(short: "p", help: "print created worktree path to stdout")
         print_path: bool,
@@ -85,7 +85,7 @@ pub enum Cli {
     Sync,
     /// Repair and upgrade an existing worktree repository layout
     Migrate {
-        @cli.Command(help: "skip updating the nix devkit flake")
+        @cli.Command(help: "skip updating the nix flake")
         no_nix: bool,
     },
     /// Print the worktree repository root path

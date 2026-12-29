@@ -112,6 +112,7 @@ priv layer MockGit(
     fn worktree_prune(_dir: str) fails { Error } {}
     fn delete_branch(_dir: str, _branch: str, _force: bool) fails { Error } {}
     fn set_upstream(_dir: str, _branch: str) fails { Error } {}
+    fn add_file(_dir: str, _file: str) fails { Error } {}
     fn add_and_commit(_dir: str, _message: str) fails { Error } {}
     fn checkout_file(_dir: str, _file: str) fails { Error } {}
     fn is_clean(_dir: str) -> bool fails { Error } { main_clean }
@@ -126,7 +127,7 @@ priv layer MockTools(has_nix: bool, has_direnv: bool): Tools {
         false
     }
     fn direnv_allow(_dir: str) fails { Error } {}
-    fn nix_init_devkit(_dir: str) fails { Error } {}
+    fn nix_flake_lock(_dir: str) fails { Error } {}
     fn nix_flake_update(_dir: str) fails { Error } {}
     fn is_executable(_path: str) -> bool { false }
     fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool) fails { Error } {}
@@ -337,7 +338,7 @@ test "cmd_migrate fixes fetch, creates sample, and updates nix" {
         assert out.notes.len() == 4
         assert out.notes[0].contains("remote.origin.fetch")
         assert out.notes[1].contains("after-worktree-add.sh.sample")
-        assert out.notes[2].contains("Devkit updated")
+        assert out.notes[2].contains("Nix flake updated")
     }
 }
 
