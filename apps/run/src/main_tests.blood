@@ -202,11 +202,11 @@ test "execute with print_command includes cd when task has non-default cwd" {
 test "execute propagates Discovery and Runner errors" {
     provide { FailingDiscovery, PickFirst, FailingRunner } {
         let res = try execute("/missing", Options {})
-        assert res is .Err(.Io { .. })
+        assert res is .Err(.Io)
     }
 
     provide { DemoDiscovery, PickFirst, FailingRunner } {
         let res = try execute(".", Options {})
-        assert res is .Err(.ExecFailed { .. })
+        assert res is .Err(.ExecFailed)
     }
 }

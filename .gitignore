@@ -15,3 +15,6 @@ dist/
 # Direnv
 .direnv/
 !.envrc
+
+# Symlinked by nix/shell.nix from the pinned Blood toolchain
+.agents/skills/blood

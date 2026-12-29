@@ -63,10 +63,10 @@ priv layer FailFirstOpen(
             c.calls
         }
         if n == 1u64 {
-            fail http.ClientError.Request {
+            fail .Request {
                 method: req.method,
                 url: req.url.clone(),
-                kind: http.RequestError.Transport {
+                kind: .Transport {
                     detail: "connection reset by peer",
                 },
             }

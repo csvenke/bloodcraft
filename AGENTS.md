@@ -4,7 +4,7 @@ Personal software factory monorepo where all software is written in the [Blood](
 
 ## Blood version & language reference
 
-- **Pinned toolchain:** Blood `v0.0.22` (defined in `nix/blood.nix`).
+- **Pinned toolchain:** Blood `v0.0.28` (defined in `nix/blood.nix`).
 - **Required reading before writing `.blood` code:** read `.agents/skills/blood/SKILL.md` (and `.agents/skills/blood/references/*.md` when hitting syntax, ownership, or error diagnostics). Blood is pre-alpha; never guess syntax or stdlib APIs from memory.
 
 ## Repository layout
@@ -22,7 +22,7 @@ nix/
   scripts/               `lint`, `test`, `build`, `benchmark`, `clean`
 apps/<name>/             Standalone software (each has `package.blood`, `README.md`, `src/`)
 pkg/<name>/              Shared internal Blood libraries (extract only on 2nd use)
-.agents/skills/blood/    Upstream Blood skill locked to `nix/blood.nix` version
+.agents/skills/blood/    Symlinked by `nix/shell.nix` to the pinned Blood toolchain's bundled skill
 ```
 
 ## Architecture & coding conventions
@@ -74,7 +74,6 @@ Releases are automated per-app via `release-please` (`.github/workflows/release.
 
 ## Upgrading Blood
 
-1. Update `version`, platform SHA-256 hashes, and `bloodSrc` (`rev` + `hash`) in `nix/blood.nix`.
-2. Sync `.agents/skills/blood/` from `anomalyco/blood` at the matching release tag, and update the pinned version note above.
-3. Run `blood pkg fetch` to refresh `package.lock`, then fix any breaking changes across `pkg/*` and `apps/*`.
-4. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, `nix build .#default`, and `nix flake check`.
+1. Update `version`, platform SHA-256 hashes, and `bloodSrc` (`rev` + `hash`) in `nix/blood.nix`, and update the pinned version note above.
+2. Run `blood pkg update` to refresh `package.lock`, then fix any breaking changes across `pkg/*` and `apps/*` (`nix develop` / `direnv` automatically updates `.agents/skills/blood` to the new toolchain's bundled skill).
+3. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, `nix build .#default`, and `nix flake check`.

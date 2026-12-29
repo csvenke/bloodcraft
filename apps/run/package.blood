@@ -7,5 +7,6 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "picker", caps: [.Env], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
     ]
 }

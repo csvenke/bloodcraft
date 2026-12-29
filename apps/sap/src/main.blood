@@ -145,7 +145,7 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
     Picker,
 } fails { Error } {
     match move cmd {
-        .Default { .. } => empty_output(),
+        .Default => empty_output(),
         .Init { name, branch, no_nix, print_path } =>
             cmd_init(cwd, name, branch, InitOptions { no_nix, print_path })?,
         .Clone { url, dir, no_nix, print_path } =>

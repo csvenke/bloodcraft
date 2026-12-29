@@ -292,7 +292,7 @@ priv fn spin_until_cancelled(
             std.sync.Shared.with_mutex(state) { mut s => s.printed = true }
         }
     }
-    Result.Err(Error.Network { detail: "cancelled" })
+    .Err(.Network { detail: "cancelled" })
 }
 
 /// Runs `Provider.complete` while printing progress dots to stderr every 500ms,
