@@ -30,32 +30,89 @@ pub fn detect_multiplexer() -> Multiplexer needs { std.sys.Env } {
     .Default
 }
 
-pub fn editor_from_env() -> str needs { std.sys.Env } fails { TermError } {
-    if std.sys.Env.var_non_empty("EDITOR") is .Some(editor) {
-        return editor
+pub fn parse_editor_command(raw: str) -> Vec<str> {
+    let bytes: [u8] = raw
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let in_token = false
+    let quote: u8 = 0u8
+    let i: u64 = 0
+
+    while i < bytes.len() {
+        let b = bytes[i]
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            } else if quote == '"' && b == '\\' && i + 1 < bytes.len() {
+                let next = bytes[i + 1]
+                if next == '"' || next == '\\' {
+                    cur.push_byte(next)
+                    i += 1
+                } else {
+                    cur.push_byte(b)
+                }
+            } else {
+                cur.push_byte(b)
+            }
+        } else if b == '\'' || b == '"' {
+            quote = b
+            in_token = true
+        } else if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            if in_token {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+                in_token = false
+            }
+        } else {
+            cur.push_byte(b)
+            in_token = true
+        }
+        i += 1
     }
+
+    if in_token {
+        out.push(cur.to_str() ?? "")
+    }
+    out
+}
+
+pub fn editor_from_env() -> str needs { std.sys.Env } fails { TermError } {
     if std.sys.Env.var_non_empty("VISUAL") is .Some(editor) {
-        return editor
+        if !parse_editor_command(editor).is_empty() {
+            return editor
+        }
+    }
+    if std.sys.Env.var_non_empty("EDITOR") is .Some(editor) {
+        if !parse_editor_command(editor).is_empty() {
+            return editor
+        }
     }
     fail .NoEditor
 }
 
 pub fn editor_command(mux: Multiplexer, editor: str, path: str) -> CommandSpec {
+    let parts = parse_editor_command(editor)
+    let program = if parts.is_empty() { editor.clone() } else { parts[0].clone() }
+    let extra_args: Vec<str> = if parts.len() > 1 {
+        [parts[i].clone() for i in 1..parts.len()]
+    } else {
+        []
+    }
+
     match mux {
-        .Zellij => CommandSpec {
-            program: "zellij",
-            cwd: "",
-            args: ["run", "--cwd", path.clone(), "-c", "-i", "--", editor.clone()],
+        .Zellij => {
+            let args: Vec<str> = ["run", "--cwd", path.clone(), "-c", "-i", "--", program]
+            std.Vec.append_move(mut args, move extra_args)
+            CommandSpec { program: "zellij", cwd: "", args }
         },
-        .Tmux => CommandSpec {
-            program: "tmux",
-            cwd: "",
-            args: ["respawn-pane", "-k", "-c", path.clone(), editor.clone()],
+        .Tmux => {
+            let args: Vec<str> = ["respawn-pane", "-k", "-c", path.clone(), program]
+            std.Vec.append_move(mut args, move extra_args)
+            CommandSpec { program: "tmux", cwd: "", args }
         },
-        .Default => CommandSpec {
-            program: editor.clone(),
-            cwd: path.clone(),
-            args: ["."],
+        .Default => {
+            extra_args.push(".")
+            CommandSpec { program, cwd: path.clone(), args: extra_args }
         },
     }
 }

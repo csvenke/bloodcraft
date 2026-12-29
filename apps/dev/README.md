@@ -18,6 +18,6 @@ dev -p                  # print selected path instead of opening $EDITOR
 
 ## Configuration
 
-- `EDITOR` / `VISUAL` — editor to launch in the selected project
+- `VISUAL` / `EDITOR` — editor to launch in the selected project
 - `DEV_PATHS` — space-separated directories to search (defaults to `$HOME`)
 - Any [Nerd Font](https://www.nerdfonts.com/) for icons
