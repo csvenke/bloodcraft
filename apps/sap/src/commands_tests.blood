@@ -155,7 +155,7 @@ test "cmd_init creates repo layout, handles slashed branch, and rejects non-empt
         assert std.sys.Fs.exists("/work/demo/.hooks/after-worktree-add.sh.sample")?
 
         let second: Result<Output, Error> = try cmd_init("/work", "demo", "master", InitOptions {})
-        assert second is .Err(.DirectoryNotEmpty { .. })
+        assert second is .Err(.DirectoryNotEmpty)
     }
 }
 
@@ -171,7 +171,7 @@ test "cmd_clone derives dir from url and rejects option-like url" {
             .None,
             CloneOptions {},
         )
-        assert bad is .Err(.InvalidArgument { .. })
+        assert bad is .Err(.InvalidArgument)
 
         let out = cmd_clone(
             "/work",
@@ -193,9 +193,9 @@ test "cmd_add copies shared files and rejects traversal, reserved names, and con
         std.sys.Fs.make_dir_all("/repos/app.git/.shared")?
         std.sys.write_text("/repos/app.git/.shared/.envrc", "use flake\n")?
 
-        assert (try cmd_add("/repos/app.git/main", "../escape", AddOptions {})) is .Err(.InvalidArgument { .. })
-        assert (try cmd_add("/repos/app.git/main", ".shared", AddOptions {})) is .Err(.InvalidArgument { .. })
-        assert (try cmd_add("/repos/app.git/main", "x", AddOptions { existing: true, from_ref: .Some("main") })) is .Err(.InvalidArgument { .. })
+        assert (try cmd_add("/repos/app.git/main", "../escape", AddOptions {})) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", ".shared", AddOptions {})) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", "x", AddOptions { existing: true, from_ref: .Some("main") })) is .Err(.InvalidArgument)
 
         let out = cmd_add("/repos/app.git/main", "payments", AddOptions { print_path: true })?
         assert out.cd_target == .Some("/repos/app.git/payments")
@@ -217,7 +217,7 @@ test "cmd_switch matches by query or uses picker" {
         assert picked.cd_target == .Some("/repos/app.git/login")
 
         let missing: Result<Output, Error> = try cmd_switch("/repos/app.git/main", .Some("nope"), false)
-        assert missing is .Err(.WorktreeNotFound { .. })
+        assert missing is .Err(.WorktreeNotFound)
     }
 }
 
@@ -232,14 +232,14 @@ test "cmd_remove refuses current or locked worktree and deletes branch with flag
             .Some("login"),
             RemoveOptions { force: true },
         )
-        assert cur_err is .Err(.CurrentWorktree { .. })
+        assert cur_err is .Err(.CurrentWorktree)
 
         let locked_err: Result<Output, Error> = try cmd_remove(
             "/repos/app.git/login",
             .Some("main"),
             RemoveOptions {},
         )
-        assert locked_err is .Err(.LockedWorktree { .. })
+        assert locked_err is .Err(.LockedWorktree)
 
         let ok = cmd_remove(
             "/repos/app.git/main",
@@ -273,10 +273,10 @@ test "cmd_sync refuses bare root, nix worktree, and dirty main worktree" {
         MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
     } {
         let root_err: Result<Output, Error> = try cmd_sync("/repos/app.git")
-        assert root_err is .Err(.InvalidArgument { .. })
+        assert root_err is .Err(.InvalidArgument)
 
         let nix_err: Result<Output, Error> = try cmd_sync("/repos/app.git/nix")
-        assert nix_err is .Err(.InvalidArgument { .. })
+        assert nix_err is .Err(.InvalidArgument)
 
         let ok = cmd_sync("/repos/app.git/login")?
         assert ok.notes.len() == 2
@@ -288,7 +288,7 @@ test "cmd_sync refuses bare root, nix worktree, and dirty main worktree" {
         MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
     } {
         let res: Result<Output, Error> = try cmd_sync("/repos/app.git/login")
-        assert res is .Err(.DirtyWorktree { .. })
+        assert res is .Err(.DirtyWorktree)
     }
 }
 

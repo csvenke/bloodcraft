@@ -139,7 +139,7 @@ test "run fails with Cancelled when picker returns None" {
 test "run propagates Discovery IoError and wraps TermError" {
     provide { FailingDiscovery, PickFirst, FailingTerm } {
         let missing = try run(["/missing"], Options {}, Icons {})
-        assert missing is .Err(.Io { .. })
+        assert missing is .Err(.Io)
     }
 
     provide { DemoDiscovery, PickFirst, FailingTerm } {

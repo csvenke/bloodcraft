@@ -162,9 +162,9 @@ priv fn pad_label(label: str, target_chars: u64) -> str {
     out
 }
 
-priv fn color_blue() -> tui.Color { tui.Color.ansi(4) }
-priv fn color_gray() -> tui.Color { tui.Color.ansi(8) }
-priv fn color_white() -> tui.Color { tui.Color.ansi(15) }
+priv fn color_blue() -> ui.tokens.PackedColor { ui.tokens.PackedColor.ansi(4) }
+priv fn color_gray() -> ui.tokens.PackedColor { ui.tokens.PackedColor.ansi(8) }
+priv fn color_white() -> ui.tokens.PackedColor { ui.tokens.PackedColor.ansi(15) }
 
 priv fn draw_row(
     item: Item,
@@ -315,7 +315,7 @@ priv fn is_printable_scalar(code: u32, mods: u8) -> bool {
 
 /// Pure key-event decoder: maps a raw terminal event to a domain `Intent`.
 priv fn decode_key(ev: terminal.Event) -> Option<Intent> {
-    let terminal.Event.Key { code, mods, kind, .. } = ev else {
+    let .Key { code, mods, kind, .. } = ev else {
         return .None
     }
     if kind == terminal.KEY_RELEASE {

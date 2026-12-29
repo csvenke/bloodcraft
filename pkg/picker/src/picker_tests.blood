@@ -9,7 +9,7 @@ priv fn sample_items() -> Vec<Item> {
 }
 
 priv fn key_press(code: u32, mods: u8) -> terminal.Event {
-    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+    .Key { code, mods, kind: terminal.KEY_PRESS }
 }
 
 test "decode_key maps terminal events to domain intents" {
@@ -23,7 +23,7 @@ test "decode_key maps terminal events to domain intents" {
     assert decode_key(key_press(110u32, terminal.MOD_CTRL)) == .Some(.MoveDown)
     assert decode_key(key_press(106u32, terminal.MOD_CTRL)) == .Some(.MoveDown)
     assert decode_key(key_press(terminal.KEY_BACKSPACE, 0u8)) == .Some(.Backspace)
-    assert decode_key(terminal.Event.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_RELEASE }).is_none()
+    assert decode_key(.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_RELEASE }).is_none()
 }
 
 test "tui initial render shows header, items, input, and footer" {

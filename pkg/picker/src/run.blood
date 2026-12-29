@@ -9,6 +9,7 @@ priv fn open_tty_host(cfg: tui.RunConfig) -> (terminal.Host, Option<std.os.Fd>) 
     terminal.HostSys,
     std.os.Libc,
     std.os.ExitCleanup,
+    std.sys.Env,
 } {
     let opts = terminal.HostOptions {
         mouse: false,
@@ -102,7 +103,7 @@ pub fn run(items: [Item], config: Config) -> Option<u64> needs {
         mouse: false,
         title: "",
     }
-    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), cfg)
+    let rt = tui.Runtime.new<Msg>(80, 24, .Dark, terminal.caps_from_env(), cfg)
     // Leave surface colors at Color.default() so the terminal's own (or transparent) background shows through.
     rt.set_theme(tui.Theme {})
 

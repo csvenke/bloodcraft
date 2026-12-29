@@ -50,12 +50,12 @@ test "resolve_repo_base rejects non-bare repos and traditional bare repos" {
 
     provide { StubGit("/repo/.git", false, false) } {
         let res: Result<str, Error> = try resolve_repo_base("/repo")
-        assert res is .Err(.NotWorktreeRoot { .. })
+        assert res is .Err(.NotWorktreeRoot)
     }
 
     provide { StubGit("/repos/app.git", true, false) } {
         let res: Result<str, Error> = try resolve_repo_base("/repos/app.git")
-        assert res is .Err(.NotWorktreeRoot { .. })
+        assert res is .Err(.NotWorktreeRoot)
     }
 }
 

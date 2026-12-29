@@ -24,5 +24,5 @@ test "render_shell_init bash includes aliases when requested" {
 
 test "render_shell_init rejects unknown shell" {
     let res: Result<str, Error> = try render_shell_init("tcsh", false)
-    assert res is .Err(.UnsupportedShell { .. })
+    assert res is .Err(.UnsupportedShell)
 }

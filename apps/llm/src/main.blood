@@ -55,7 +55,7 @@ priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn dispatch(move cmd: Cli) -> str needs { Provider, Git, GitHub } fails { Error } {
     match move cmd {
-        .Root { .. } => "",
+        .Root => "",
         .Ask { question } => run_ask(question.view_of())?,
         .Commit { amend } => {
             run_commit(amend)?
@@ -121,6 +121,7 @@ pub fn run_cli(args: [str], spinner: bool) -> u8 needs {
 
 pub fn main() -> u8 {
     provide {
+        tls.Unaudited,
         http.Client.Host,
         http.Client.Retry(llm_retry_config()),
         Git.Live,

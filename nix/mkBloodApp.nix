@@ -68,7 +68,7 @@ stdenv.mkDerivation {
 
     # Seed Blood's offline git mirror for anomalyco/blood so `blood pkg fetch --offline`
     # works cleanly inside the pure Nix build sandbox without network access.
-    mirror="$XDG_CACHE_HOME/blood/pkgs/git/${blood.mirrorId}.git"
+    mirror="$XDG_CACHE_HOME/blood/v1/pkgs/git/${blood.mirrorId}.git"
     mkdir -p "$(dirname "$mirror")"
     cp -r "${blood.pkgMirror}" "$mirror"
     chmod -R u+w "$mirror"
