@@ -1,6 +1,6 @@
 namespace sap
 
-priv const VERSION: str = "0.1.2" // x-release-please-version
+priv const VERSION: str = "0.1.3" // x-release-please-version
 
 @derive(cli.Command, Eq, Show)
 pub enum Cli {
