@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/csvenke/bloodworks/compare/sap/v0.1.2...sap/v0.1.3) (2026-12-29)
+
+
+### Features
+
+* **sap:** use built-in starter flake.nix instead of external devkit template ([d80e965](https://github.com/csvenke/bloodworks/commit/d80e96518e9c061e1cf73fe11f63bf53f069aa47))
+
 ## [0.1.2](https://github.com/csvenke/bloodworks/compare/sap/v0.1.1...sap/v0.1.2) (2026-12-29)
 
 
