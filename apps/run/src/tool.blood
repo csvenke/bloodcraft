@@ -1,0 +1,11 @@
+namespace run
+
+pub service ToolCheck {
+    fn has_tool(name: str) -> bool
+}
+
+pub layer ToolCheck.Live: ToolCheck needs { std.sys.Env, std.sys.Fs } {
+    fn has_tool(name: str) -> bool {
+        std.sys.which(name, .AllowScripts).is_some()
+    }
+}

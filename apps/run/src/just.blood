@@ -1,0 +1,136 @@
+namespace run
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+priv fn is_just_ident_cont(b: u8) -> bool {
+    is_ascii_alpha(b) || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+priv fn is_just_keyword(word: str) -> bool {
+    word == "alias"
+        || word == "export"
+        || word == "import"
+        || word == "mod"
+        || word == "set"
+        || word == "unexport"
+}
+
+priv fn parse_just_recipe_name(line: str) -> Option<str> {
+    let bytes: [u8] = line
+    if bytes.is_empty() {
+        return .None
+    }
+
+    let start: u64 = if bytes[0] == '@' { 1 } else { 0 }
+    if start >= bytes.len() || !is_ascii_alpha(bytes[start]) {
+        return .None
+    }
+
+    let end = start + 1
+    while end < bytes.len() && is_just_ident_cont(bytes[end]) {
+        end += 1
+    }
+
+    let name = line[start..end].clone()
+    if is_just_keyword(name) {
+        return .None
+    }
+
+    // Look ahead for a recipe colon `:` (not `:=` assignment) before any `#` comment.
+    let i = end
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == '#' {
+            return .None
+        }
+        if b == ':' {
+            if i + 1 < bytes.len() && bytes[i + 1] == '=' {
+                return .None
+            }
+            return .Some(name)
+        }
+        i += 1
+    }
+
+    .None
+}
+
+priv fn is_private_attr(trimmed: str) -> bool {
+    if !trimmed.starts_with("[") || !trimmed.ends_with("]") || trimmed.len() < 2 {
+        return false
+    }
+    let inner = trimmed[1..(trimmed.len() - 1)].clone()
+    for part in inner.split(",") {
+        if part.trim() == "private" {
+            return true
+        }
+    }
+    false
+}
+
+pub fn parse_justfile_recipes(content: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let recipes: Vec<str> = []
+    let next_is_private = false
+
+    for raw_line in content.lines() {
+        let line = strip_cr(raw_line)
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            next_is_private = false
+            continue
+        }
+
+        let first = line.byte(0)
+        if first == ' ' || first == '\t' || first == '#' {
+            continue
+        }
+
+        if first == '[' {
+            if is_private_attr(trimmed) {
+                next_is_private = true
+            }
+            continue
+        }
+
+        let was_private = next_is_private
+        next_is_private = false
+
+        if was_private {
+            continue
+        }
+
+        if parse_just_recipe_name(line) is .Some(name) {
+            if seen.insert(name.clone()) {
+                recipes.push(name)
+            }
+        }
+    }
+
+    recipes
+}
+
+pub fn discover_just(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
+    if !ToolCheck.has_tool("just") {
+        return []
+    }
+
+    let .Some(content) = read_first_existing(root, ["justfile", "Justfile", ".justfile"]) else {
+        return []
+    }
+
+    let recipes = parse_justfile_recipes(content)
+    let tasks: Vec<Task> = Vec.with_capacity(recipes.len())
+    for recipe in recipes {
+        tasks.push(Task {
+            kind: .Just,
+            label: "just ${recipe}",
+            program: "just",
+            args: [recipe.clone()],
+            cwd: root.clone(),
+        })
+    }
+    tasks
+}

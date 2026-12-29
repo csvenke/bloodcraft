@@ -1,0 +1,75 @@
+namespace run
+
+test "shell_quote leaves safe arguments unquoted" {
+    assert shell_quote("npm") == "npm"
+    assert shell_quote("build:prod") == "build:prod"
+    assert shell_quote("src/Api.csproj") == "src/Api.csproj"
+    assert shell_quote("--project") == "--project"
+}
+
+test "shell_quote quotes empty, spaces, metacharacters, single quotes, and utf8" {
+    assert shell_quote("") == "''"
+    assert shell_quote("my script") == "'my script'"
+    assert shell_quote("it's") == "'it'\\''s'"
+    assert shell_quote("a;rm -rf /") == "'a;rm -rf /'"
+    assert shell_quote("øl-app") == "'øl-app'"
+}
+
+test "command_line joins program and quoted args" {
+    let t1 = Task {
+        kind: .Node,
+        label: "npm run dev",
+        program: "npm",
+        args: ["run", "dev"],
+    }
+    assert t1.command_line() == "npm run dev"
+
+    let t2 = Task {
+        kind: .Dotnet,
+        label: "dotnet run --project src/My App",
+        program: "dotnet",
+        args: ["run", "--project", "src/My App"],
+    }
+    assert t2.command_line() == "dotnet run --project 'src/My App'"
+}
+
+test "shell_command prefixes cd only when cwd is non-default" {
+    let here = Task {
+        kind: .Node,
+        label: "npm run dev",
+        program: "npm",
+        args: ["run", "dev"],
+        cwd: ".",
+    }
+    assert here.shell_command() == "npm run dev"
+
+    let empty_cwd = Task {
+        kind: .Node,
+        label: "npm run dev",
+        program: "npm",
+        args: ["run", "dev"],
+    }
+    assert empty_cwd.shell_command() == "npm run dev"
+
+    let other = Task {
+        kind: .Node,
+        label: "npm run dev",
+        program: "npm",
+        args: ["run", "dev"],
+        cwd: "/work/my app",
+    }
+    assert other.shell_command() == "cd '/work/my app' && npm run dev"
+}
+
+test "prop: safe alphanumeric args are never modified by shell_quote" (seed: u64, mut t: std.Tape) {
+    let s = pick_safe_word(mut t, 16)
+    assert shell_quote(s) == s
+}
+
+test "prop: args with space are always wrapped in single quotes" (seed: u64, mut t: std.Tape) {
+    let a = pick_safe_word(mut t, 8)
+    let b = pick_safe_word(mut t, 8)
+    let quoted = shell_quote("${a} ${b}")
+    assert quoted.starts_with("'")
+    assert quoted.ends_with("'")
+}

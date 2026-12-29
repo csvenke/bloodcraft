@@ -1,0 +1,84 @@
+namespace run
+
+priv layer OnlyJust: ToolCheck {
+    fn has_tool(name: str) -> bool { name == "just" }
+}
+
+test "parse_justfile_recipes extracts public recipes and skips vars, keywords, and private recipes" {
+    let justfile = """
+set shell := ["bash", "-cu"]
+export RUST_LOG := "info"
+alias b := build
+version := "1.0.0"
+
+# Build the project
+build:
+    cargo build
+
+@test *args:
+    cargo test {{args}}
+
+_helper:
+    echo internal
+
+[private]
+secret:
+    echo hidden
+
+[unix, private]
+unix_secret:
+    echo hidden
+
+[doc("private api helper")]
+public_doc:
+    echo visible
+
+[confirm("Deploy?")]
+deploy env="staging": build
+    echo deploying {{env}}
+"""
+    let recipes = parse_justfile_recipes(justfile)
+    assert recipes == ["build", "test", "public_doc", "deploy"]
+}
+
+test "discover_just reads justfile and builds tasks" {
+    provide { std.sys.MemFs, OnlyJust } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/justfile", "fmt:\n    echo fmt\ncheck:\n    echo check\n")?
+
+        let tasks = discover_just("/repo")
+        assert tasks.len() == 2
+        assert tasks[0] == Task {
+            kind: .Just,
+            label: "just fmt",
+            program: "just",
+            args: ["fmt"],
+            cwd: "/repo",
+        }
+        assert tasks[1].command_line() == "just check"
+    }
+}
+
+test "discover_just returns empty without just tool" {
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/justfile", "fmt:\n    echo fmt\n")?
+        assert discover_just("/repo").is_empty()
+    }
+}
+
+test "prop: parse_justfile_recipes never emits private underscore recipes or duplicates" (seed: u64, mut t: std.Tape) {
+    let n = t.pick(8)
+    let buf = "_private:\n    echo no\n[private]\nhidden:\n    echo no\n"
+    for _ in 0..n {
+        let name = "r${pick_safe_word(mut t, 7)}"
+        buf.push("${name}:\n    echo ok\n")
+    }
+    let recipes = parse_justfile_recipes(buf)
+    let seen: Set<str> = Set.new()
+    for recipe in recipes {
+        assert !recipe.starts_with("_")
+        assert recipe != "hidden"
+        assert seen.insert(recipe.clone())
+    }
+}

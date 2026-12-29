@@ -34,6 +34,19 @@
           "path": "src/main.blood"
         }
       ]
+    },
+    "apps/run": {
+      "component": "run",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "package.blood"
+        },
+        {
+          "type": "generic",
+          "path": "src/main.blood"
+        }
+      ]
     }
   }
 }
