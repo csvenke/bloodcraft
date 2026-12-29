@@ -15,6 +15,37 @@ priv const HOOK_SAMPLE_CONTENT: str = """
 #   fi
 """
 
+pub const FLAKE_TEMPLATE: str = """
+{
+  description = "Development environment";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  };
+
+  outputs =
+    { nixpkgs, ... }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.$${system});
+    in
+    {
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            # Add project tools here
+          ];
+        };
+      });
+    };
+}
+"""
+
 priv fn map_io(err: std.sys.IoError) -> Error {
     .Io { detail: "${err.kind}: ${err.path}" }
 }
@@ -175,7 +206,11 @@ pub fn setup_repo(repo_base: str, no_nix: bool) needs { std.sys.Fs, Git, Tools }
         let create_shared_envrc = !Git.has_tracked_file(repo_base, "HEAD:.envrc")
         let nix_dir = std.path.join(repo_base, "nix")
         Git.worktree_add_orphan_locked(repo_base, nix_dir, "nix")?
-        Tools.nix_init_devkit(nix_dir)?
+        fs_mkdir_all(nix_dir)?
+        let flake_path = std.path.join(nix_dir, "flake.nix")
+        fs_write_text(flake_path, FLAKE_TEMPLATE)?
+        Git.add_file(nix_dir, "flake.nix")?
+        Tools.nix_flake_lock(nix_dir)?
         Git.add_and_commit(nix_dir, "chore: initialize nix worktree")?
 
         if create_shared_envrc {

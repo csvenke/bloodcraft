@@ -11,7 +11,7 @@ Git worktree manager for the terminal, written in [Blood](https://github.com/ano
   .git/              # bare git repository
   .shared/           # files copied into every newly created worktree (e.g. .envrc)
   .hooks/            # executable repo hooks (after-worktree-add.sh)
-  nix/               # optional locked orphan worktree (github:csvenke/devkit)
+  nix/               # optional locked orphan worktree with starter flake.nix
   <main-branch>/     # locked worktree for default branch
   <worktree-name>/   # feature/fix/... worktrees
 ```

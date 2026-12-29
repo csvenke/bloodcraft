@@ -1,11 +1,9 @@
 namespace sap
 
-pub const DEVKIT_TEMPLATE: str = "github:csvenke/devkit"
-
 pub service Tools {
     fn has_tool(name: str) -> bool
     fn direnv_allow(dir: str) fails { Error }
-    fn nix_init_devkit(dir: str) fails { Error }
+    fn nix_flake_lock(dir: str) fails { Error }
     fn nix_flake_update(dir: str) fails { Error }
     fn is_executable(path: str) -> bool
     fn run_hook(hook_path: str, worktree_path: str, use_direnv: bool) fails { Error }
@@ -23,12 +21,7 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         })?
     }
 
-    fn nix_init_devkit(dir: str) fails { Error } {
-        run_interactive(CommandSpec {
-            program: "nix",
-            args: ["flake", "init", "-t", DEVKIT_TEMPLATE],
-            cwd: .Some(dir.clone()),
-        })?
+    fn nix_flake_lock(dir: str) fails { Error } {
         run_interactive(CommandSpec {
             program: "nix",
             args: ["flake", "lock"],
