@@ -43,3 +43,46 @@ test "build_remove_delete_ff_and_rebase_args include -- and safe flags" {
     assert build_ff_only_args("origin/main") == ["merge", "--ff-only", "--", "origin/main"]
     assert build_rebase_args("origin/main") == ["rebase", "--", "origin/main"]
 }
+
+priv layer MainBranchProc(origin_head: str, valid_ref: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args.contains("refs/remotes/origin/HEAD") {
+            if !origin_head.is_empty() {
+                return std.sys.Output { status: .Code { code: 0 }, stdout: "${origin_head}\n", stderr: "" }
+            }
+            return std.sys.Output { status: .Code { code: 128 }, stdout: "", stderr: "not a valid ref" }
+        }
+        if !valid_ref.is_empty() && cmd.args.contains(valid_ref) {
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "deadbeef\n", stderr: "" }
+        }
+        std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" }
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/sap" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+test "Git.Live.main_branch prefers origin/HEAD and falls back to origin/main then origin/master" {
+    provide { MainBranchProc("origin/develop", ""), Git.Live } {
+        assert Git.main_branch("/repo")? == "develop"
+    }
+
+    provide { MainBranchProc("", "refs/remotes/origin/main"), Git.Live } {
+        assert Git.main_branch("/repo")? == "main"
+    }
+
+    provide { MainBranchProc("", "refs/remotes/origin/master"), Git.Live } {
+        assert Git.main_branch("/repo")? == "master"
+    }
+
+    provide { MainBranchProc("", ""), Git.Live } {
+        let res: Result<str, Error> = try Git.main_branch("/repo")
+        assert res is .Err(.CommandFailed { .. })
+        if res is .Err(err) {
+            assert format_error(err).contains("git remote set-head origin --auto")
+        }
+    }
+}
