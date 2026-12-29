@@ -22,6 +22,7 @@ priv const KEY_P: u32 = 112
 @derive(Eq, Show)
 pub struct Config {
     pub title: str = "Select",
+    pub compact: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -120,8 +121,8 @@ priv fn max_label_len(items: [Item], filtered: [u64]) -> (u64, bool) {
     (max_n, has_detail)
 }
 
-priv fn calculate_layout(width: u16, height: u16, max_line_w: u16) -> Layout {
-    let is_small = width < SMALL_WIDTH_THRESHOLD || height < SMALL_HEIGHT_THRESHOLD
+priv fn calculate_layout(width: u16, height: u16, max_line_w: u16, force_compact: bool) -> Layout {
+    let is_small = force_compact || width < SMALL_WIDTH_THRESHOLD || height < SMALL_HEIGHT_THRESHOLD
 
     let content_width: u16 = if is_small {
         if width > 2 { width - 2 } else { 1 }
@@ -248,7 +249,7 @@ priv fn draw(s: State, mut v: tui.View<Msg>) {
         return
     }
 
-    let l = calculate_layout(v.cols, v.rows, max_line_width(s.items.view_of()))
+    let l = calculate_layout(v.cols, v.rows, max_line_width(s.items.view_of()), s.config.compact)
 
     if l.is_small {
         v.col(tui.Box {
