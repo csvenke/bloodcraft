@@ -48,6 +48,9 @@ priv struct State {
     cursor: u64,
     selected: Option<u64>,
     config: Config,
+    max_line_w: u16,
+    max_label_n: u64,
+    has_detail: bool,
 }
 
 @derive(Copy)
@@ -63,6 +66,8 @@ priv fn init_state(items: [Item], config: Config) -> State {
     for i in 0..items.len() {
         indices.push(i)
     }
+    let max_line_w: u16 = if config.compact { 0u16 } else { max_line_width(owned.view_of()) }
+    let (max_label_n, has_detail) = max_label_len(owned.view_of(), indices.view_of())
     State {
         items: move owned,
         filtered: move indices,
@@ -70,6 +75,9 @@ priv fn init_state(items: [Item], config: Config) -> State {
         cursor: 0,
         selected: .None,
         config: config.clone(),
+        max_line_w,
+        max_label_n,
+        has_detail,
     }
 }
 
@@ -216,11 +224,10 @@ priv fn draw_content(s: State, l: Layout, fixed_height: u64, mut v: tui.View<Msg
         let list_height = if fixed_height > 0 { fixed_height } else { l.max_list_height }
         let visible_count = std.num.min(s.filtered.len(), list_height)
         let (start, end) = visible_range(s.filtered.len(), visible_count, s.cursor)
-        let (max_n, has_detail) = max_label_len(s.items.view_of(), s.filtered.view_of())
 
         for i in start..end {
             let item = s.items[s.filtered[i]]
-            draw_row(item, max_n, has_detail, i == s.cursor, mut v)
+            draw_row(item, s.max_label_n, s.has_detail, i == s.cursor, mut v)
         }
         rendered_lines = end - start
     }
@@ -249,7 +256,7 @@ priv fn draw(s: State, mut v: tui.View<Msg>) {
         return
     }
 
-    let l = calculate_layout(v.cols, v.rows, max_line_width(s.items.view_of()), s.config.compact)
+    let l = calculate_layout(v.cols, v.rows, s.max_line_w, s.config.compact)
 
     if l.is_small {
         v.col(tui.Box {
@@ -343,10 +350,13 @@ priv fn decode_key(ev: terminal.Event) -> Option<Intent> {
 
 priv fn with_query(move s: State, move next_query: str) -> State {
     let next_filtered = filter_indices(s.items.view_of(), next_query)
+    let (max_label_n, has_detail) = max_label_len(s.items.view_of(), next_filtered.view_of())
     State {
         filtered: move next_filtered,
         query: move next_query,
         cursor: 0,
+        max_label_n,
+        has_detail,
         ..move s
     }
 }
@@ -368,26 +378,28 @@ priv fn step(move s: State, intent: Intent) -> (State, tui.Action) {
         },
         .ClearQuery => {
             if s.query.is_empty() {
-                (move s, .Redraw)
+                (move s, .None)
             } else {
                 (with_query(move s, ""), .Redraw)
             }
         },
         .MoveUp => {
-            let next_cursor = if s.cursor > 0 { s.cursor - 1 } else { 0 }
-            (State { cursor: next_cursor, ..move s }, .Redraw)
+            if s.cursor > 0 {
+                (State { cursor: s.cursor - 1, ..move s }, .Redraw)
+            } else {
+                (move s, .None)
+            }
         },
         .MoveDown => {
-            let next_cursor = if !s.filtered.is_empty() && s.cursor + 1 < s.filtered.len() {
-                s.cursor + 1
+            if !s.filtered.is_empty() && s.cursor + 1 < s.filtered.len() {
+                (State { cursor: s.cursor + 1, ..move s }, .Redraw)
             } else {
-                s.cursor
+                (move s, .None)
             }
-            (State { cursor: next_cursor, ..move s }, .Redraw)
         },
         .Backspace => {
             if s.query.is_empty() {
-                (move s, .Redraw)
+                (move s, .None)
             } else {
                 let new_end = s.query.floor_char_boundary(s.query.len() - 1)
                 let trimmed = s.query[0..new_end].clone()

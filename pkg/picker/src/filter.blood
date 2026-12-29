@@ -57,8 +57,3 @@ priv fn filter_indices(items: [Item], query: str) -> Vec<u64> {
     matches.sort_by { a, b => compare_scored(a, b) }
     [item.idx for item in matches]
 }
-
-priv fn filter(items: [Item], query: str) -> Vec<Item> {
-    let indices = filter_indices(items, query)
-    [items[i].clone() for i in indices]
-}

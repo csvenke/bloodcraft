@@ -88,7 +88,7 @@ test "step navigation moves cursor and clamps at bounds" {
     let s0 = init_state(items.view_of(), Config {})
 
     let (s1, a1) = step(move s0, .MoveUp)
-    assert a1 is .Redraw && s1.cursor == 0
+    assert a1 is .None && s1.cursor == 0
 
     let (s2, a2) = step(move s1, .MoveDown)
     assert a2 is .Redraw && s2.cursor == 1
@@ -97,10 +97,16 @@ test "step navigation moves cursor and clamps at bounds" {
     assert a3 is .Redraw && s3.cursor == 2
 
     let (s4, a4) = step(move s3, .MoveDown)
-    assert a4 is .Redraw && s4.cursor == 2
+    assert a4 is .None && s4.cursor == 2
 
     let (s5, a5) = step(move s4, .MoveUp)
     assert a5 is .Redraw && s5.cursor == 1
+
+    let (s6, a6) = step(move s5, .Backspace)
+    assert a6 is .None
+
+    let (_, a7) = step(move s6, .ClearQuery)
+    assert a7 is .None
 }
 
 test "tui typing filters items, backspace deletes utf8 char, ctrl+c clears without quitting" {
