@@ -68,6 +68,21 @@ test "tui small layout renders compact view" {
     assert app.contains("frontend")
 }
 
+test "tui compact config forces compact view on large terminals" {
+    let items = sample_items()
+    let boxed_state = init_state(items.view_of(), Config { title: "Projects" })
+    let boxed_app = tui.TestApp.new<Msg>(140u16, 35u16)
+    boxed_app.draw { mut v => draw(boxed_state, mut v) }
+    assert boxed_app.contains("╭")
+
+    let compact_state = init_state(items.view_of(), Config { title: "Projects", compact: true })
+    let compact_app = tui.TestApp.new<Msg>(140u16, 35u16)
+    compact_app.draw { mut v => draw(compact_state, mut v) }
+    assert compact_app.contains("Projects")
+    assert compact_app.contains("dev-cli")
+    assert !compact_app.contains("╭")
+}
+
 test "step navigation moves cursor and clamps at bounds" {
     let items = sample_items()
     let s0 = init_state(items.view_of(), Config {})
