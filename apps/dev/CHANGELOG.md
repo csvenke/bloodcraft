@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/csvenke/bloodworks/compare/dev/v0.1.1...dev/v0.1.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **dev:** prefer VISUAL over EDITOR and support editor arguments ([62d5015](https://github.com/csvenke/bloodworks/commit/62d5015bcae2c77b395ef29d3d8dadf2c1f3e449))
+* **dev:** report 'no project selected' when picker is cancelled ([4c0bbe8](https://github.com/csvenke/bloodworks/commit/4c0bbe88b4519d2d18e703c4ebeb3cfa8a263b48))
+
 ## [0.1.1](https://github.com/csvenke/bloodworks/compare/dev/v0.1.0...dev/v0.1.1) (2026-12-29)
 
 

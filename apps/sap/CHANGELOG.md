@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/csvenke/bloodworks/compare/sap/v0.1.3...sap/v0.1.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **sap:** fall back to origin/main or origin/master when origin/HEAD is unset ([3eba515](https://github.com/csvenke/bloodworks/commit/3eba51575cdf42d106da5227eed515c8a986c17c))
+
 ## [0.1.3](https://github.com/csvenke/bloodworks/compare/sap/v0.1.2...sap/v0.1.3) (2026-12-29)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/csvenke/bloodworks/compare/run/v0.1.2...run/v0.1.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **run:** validate target is a directory and ignore GNU Make :::= assignments ([402d5d9](https://github.com/csvenke/bloodworks/commit/402d5d980f81f654fcb5267e6d633e9cf6ef4f15))
+
 ## [0.1.2](https://github.com/csvenke/bloodworks/compare/run/v0.1.1...run/v0.1.2) (2026-12-29)
 
 
