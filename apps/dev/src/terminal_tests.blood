@@ -16,14 +16,19 @@ test "detect_multiplexer recognizes Zellij, Tmux, and Default" {
     }
 }
 
-test "editor_from_env checks EDITOR then VISUAL then fails" {
+test "editor_from_env checks VISUAL then EDITOR then fails" {
     let both = std.sys.EnvMap.from([("EDITOR", "nvim"), ("VISUAL", "code")])?
     provide { std.sys.Env.Fixed(move both) } {
+        assert editor_from_env()? == "code"
+    }
+
+    let editor_only = std.sys.EnvMap.from([("EDITOR", "nvim")])?
+    provide { std.sys.Env.Fixed(move editor_only) } {
         assert editor_from_env()? == "nvim"
     }
 
-    let visual_only = std.sys.EnvMap.from([("VISUAL", "hx")])?
-    provide { std.sys.Env.Fixed(move visual_only) } {
+    let blank_visual = std.sys.EnvMap.from([("VISUAL", "   "), ("EDITOR", "hx")])?
+    provide { std.sys.Env.Fixed(move blank_visual) } {
         assert editor_from_env()? == "hx"
     }
 
@@ -33,21 +38,45 @@ test "editor_from_env checks EDITOR then VISUAL then fails" {
     }
 }
 
+test "parse_editor_command splits arguments and handles quotes" {
+    assert parse_editor_command("nvim") == ["nvim"]
+    assert parse_editor_command("code --wait") == ["code", "--wait"]
+    assert parse_editor_command("  nvim  -u  NONE ") == ["nvim", "-u", "NONE"]
+    assert parse_editor_command("\"/opt/my editor/bin\" --wait") == ["/opt/my editor/bin", "--wait"]
+    assert parse_editor_command("nvim '+set number'") == ["nvim", "+set number"]
+    assert parse_editor_command("   ").is_empty()
+}
+
 test "editor_command and rename_command match expected specs" {
     assert editor_command(.Zellij, "nvim", "/repos/demo") == CommandSpec {
         program: "zellij",
         cwd: "",
         args: ["run", "--cwd", "/repos/demo", "-c", "-i", "--", "nvim"],
     }
+    assert editor_command(.Zellij, "code --wait", "/repos/demo") == CommandSpec {
+        program: "zellij",
+        cwd: "",
+        args: ["run", "--cwd", "/repos/demo", "-c", "-i", "--", "code", "--wait"],
+    }
     assert editor_command(.Tmux, "nvim", "/repos/demo") == CommandSpec {
         program: "tmux",
         cwd: "",
         args: ["respawn-pane", "-k", "-c", "/repos/demo", "nvim"],
     }
+    assert editor_command(.Tmux, "nvim -u NONE", "/repos/demo") == CommandSpec {
+        program: "tmux",
+        cwd: "",
+        args: ["respawn-pane", "-k", "-c", "/repos/demo", "nvim", "-u", "NONE"],
+    }
     assert editor_command(.Default, "nvim", "/repos/demo") == CommandSpec {
         program: "nvim",
         cwd: "/repos/demo",
         args: ["."],
+    }
+    assert editor_command(.Default, "code --wait", "/repos/demo") == CommandSpec {
+        program: "code",
+        cwd: "/repos/demo",
+        args: ["--wait", "."],
     }
 
     assert rename_command(.Zellij, "T demo") == .Some(CommandSpec {
