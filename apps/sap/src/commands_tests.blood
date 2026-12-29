@@ -291,6 +291,38 @@ test "cmd_sync refuses bare root, nix worktree, and dirty main worktree" {
     }
 }
 
+test "cmd_sync works in standard non-worktree repositories" {
+    let standard_wt: Vec<Worktree> = [
+        Worktree {
+            path: "/work/normal-repo",
+            head: "11111112222222",
+            branch: .Some("feature/cli"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+    ]
+
+    provide {
+        std.sys.MemFs,
+        MockGit("/work/normal-repo/.git", standard_wt, "main", true, true),
+    } {
+        let ok = cmd_sync("/work/normal-repo/src")?
+        assert ok.notes == ["Rebased onto origin/main"]
+    }
+
+    provide {
+        std.sys.MemFs,
+        MockGit("", [], "main", true, true),
+    } {
+        let err: Result<Output, Error> = try cmd_sync("/tmp")
+        assert err is .Err(.NotInRepo)
+    }
+}
+
 test "cmd_migrate fixes fetch, creates sample, and updates nix" {
     provide {
         std.sys.MemFs,

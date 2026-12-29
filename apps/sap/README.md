@@ -37,7 +37,7 @@ eval "$(sap shell-init bash --aliases)"
 | `sap list [--json]` (`ls`) | List worktrees in the current repository |
 | `sap remove [name] [-f] [-D]` (`rm`) | Remove a worktree (interactive TUI picker when omitted) |
 | `sap prune [--dry-run] [--keep-branches]` | Prune stale worktrees and delete their branches |
-| `sap sync` | Fetch `origin`, fast-forward main worktree, and rebase current branch |
+| `sap sync` | Fetch `origin`, fast-forward main worktree (if present), and rebase current branch (works in any Git repo) |
 | `sap migrate [--no-nix]` | Repair and upgrade an existing worktree repository layout |
 | `sap root [--name]` | Print the worktree repository root path (or basename) |
 | `sap shell-init bash [--aliases]` | Emit bash shell integration |
