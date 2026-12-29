@@ -1,6 +1,6 @@
 # bloodworks
 
-Personal software monorepo written in [Blood](https://github.com/anomalyco/blood).
+Personal developer tools written in [Blood](https://github.com/anomalyco/blood).
 
 ## Apps
 
