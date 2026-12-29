@@ -59,11 +59,16 @@ Remember: **Nix flakes only see git-tracked files** — run `git add` on new fil
 5. Add an entry to the apps table in the root `README.md`.
 6. Run the finish gate (`lint`, `test`, `build`, `nix run .#<name> -- --help` / `--version`).
 
-## Releases
+## Commits & releases
 
-Releases are automated per-app via `release-please` (`.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`):
+Releases are automated per-app via `release-please` (`.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`). **Commit subjects become the public release notes in `apps/<name>/CHANGELOG.md`**, so structure commits accordingly:
 
-- Use Conventional Commits (`feat:`, `fix:`, `feat!:`). Only `apps/*` are versioned; `pkg/*` libraries are internal and ship statically inside whichever apps next release.
+- **Write user-facing Conventional Commits:** use `feat(<app>):`, `fix(<app>):`, or `feat!(<app>):` with clear, user-facing subjects. Never leave noisy follow-up commits like `fix: address review findings` in a PR — squash fixups into the commit they belong to.
+- **Keep commits path-scoped:** `release-please` assigns a commit to an app's changelog based on **which files it touches**, not just its scope label:
+  - Commit `pkg/*` changes separately from `apps/*` so internal library work does not leak into app changelogs.
+  - Commit changes to different `apps/<name>/` directories separately so each app gets its own accurate changelog entry.
+- **Only `apps/*` are versioned:** `pkg/*` libraries are internal and ship statically inside whichever apps release next.
+- **Merge strategy for multi-app PRs:** use **Rebase and merge** (or a merge commit) rather than squashing across `pkg/*` and multiple `apps/*` so `release-please` attributes each commit to the right app.
 - `release-please` opens one Release PR per changed app, updating `apps/<name>/CHANGELOG.md`, `package.blood`, and any `// x-release-please-version`-annotated source files.
 - Merging a Release PR creates tag `<app>/v<version>`, creates the GitHub Release, and triggers the `publish` job to build and upload the Linux release tarball + `.sha256`.
 
