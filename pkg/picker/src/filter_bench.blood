@@ -1,0 +1,60 @@
+namespace picker
+
+priv fn generate_items(count: u64) -> Vec<Item> {
+    let out: Vec<Item> = Vec.with_capacity(count)
+    for i in 0..count {
+        let pad = if i < 10 {
+            "000"
+        } else if i < 100 {
+            "00"
+        } else if i < 1000 {
+            "0"
+        } else {
+            ""
+        }
+        let label = "project-${pad}${i}"
+        let detail = "/repos/${label}"
+        out.push(Item { label, detail })
+    }
+    out
+}
+
+pub fn bench_filter_1000_items(mut b: std.perf.Bencher) -> u64 {
+    let all = generate_items(1000)
+    let acc: u64 = 0
+    while b.step() {
+        let res = filter_indices(all.view_of(), "proj-9")
+        acc = acc.wrapping_add(res.len())
+    }
+    acc
+}
+
+pub fn bench_filter_1000_items_no_match(mut b: std.perf.Bencher) -> u64 {
+    let all = generate_items(1000)
+    let acc: u64 = 0
+    while b.step() {
+        let res = filter_indices(all.view_of(), "nonexistentquery")
+        acc = acc.wrapping_add(res.len())
+    }
+    acc
+}
+
+pub fn bench_filter_1000_items_exact_match(mut b: std.perf.Bencher) -> u64 {
+    let all = generate_items(1000)
+    let acc: u64 = 0
+    while b.step() {
+        let res = filter_indices(all.view_of(), "project-0500")
+        acc = acc.wrapping_add(res.len())
+    }
+    acc
+}
+
+pub fn bench_filter_1000_items_empty_query(mut b: std.perf.Bencher) -> u64 {
+    let all = generate_items(1000)
+    let acc: u64 = 0
+    while b.step() {
+        let res = filter_indices(all.view_of(), "")
+        acc = acc.wrapping_add(res.len())
+    }
+    acc
+}

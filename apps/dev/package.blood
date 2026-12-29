@@ -6,7 +6,7 @@ Package {
     entry: "dev.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "picker", caps: [.Env], allow_ffi: true }
         Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
     ]
 }

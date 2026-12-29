@@ -1,0 +1,64 @@
+namespace picker
+
+@derive(Eq, Show)
+pub struct Item {
+    pub label: str,
+    pub detail: str = "",
+    pub icon: str = "",
+}
+
+@derive(Copy)
+priv struct Scored {
+    idx: u64,
+    score: i64,
+}
+
+priv fn score_item(mut m: fuzzy.Matcher, query: str, item: Item) -> Option<i64> {
+    let label_score = m.score_only(query, item.label)
+    if item.detail.is_empty() {
+        return label_score
+    }
+    match (label_score, m.score_only(query, item.detail)) {
+        (.Some(a), .Some(b)) => .Some(if a >= b { a } else { b }),
+        (.Some(a), .None) => .Some(a),
+        (.None, .Some(b)) => .Some(b),
+        (.None, .None) => .None,
+    }
+}
+
+priv fn compare_scored(a: Scored, b: Scored) -> std.Ordering {
+    if a.score > b.score {
+        .Less
+    } else if a.score < b.score {
+        .Greater
+    } else {
+        a.idx.cmp(b.idx)
+    }
+}
+
+priv fn filter_indices(items: [Item], query: str) -> Vec<u64> {
+    if query.is_empty() {
+        let out: Vec<u64> = Vec.with_capacity(items.len())
+        for i in 0..items.len() {
+            out.push(i)
+        }
+        return out
+    }
+
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let matches: Vec<Scored> = Vec.with_capacity(items.len() / 4 + 1)
+
+    for i in 0..items.len() {
+        if score_item(mut m, query, items[i]) is .Some(score) {
+            matches.push(Scored { idx: i, score })
+        }
+    }
+
+    matches.sort_by { a, b => compare_scored(a, b) }
+    [item.idx for item in matches]
+}
+
+priv fn filter(items: [Item], query: str) -> Vec<Item> {
+    let indices = filter_indices(items, query)
+    [items[i].clone() for i in indices]
+}

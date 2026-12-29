@@ -1,0 +1,9 @@
+/// Shared interactive fuzzy TUI picker for bloodworks apps.
+Package {
+    name: "picker"
+    src: "src"
+    deps: [
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

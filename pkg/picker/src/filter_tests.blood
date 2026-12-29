@@ -1,0 +1,284 @@
+namespace picker
+
+priv fn fuzzy_score(query: str, target: str) -> Option<i64> {
+    let m = fuzzy.Matcher.new(.Insensitive)
+    m.score_only(query, target)
+}
+
+priv fn pick_alpha(mut t: std.Tape, max_len: u64) -> str {
+    let len = t.pick(max_len + 1)
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        let idx = t.pick(52)
+        let ch: u8 = if idx < 26 { (97 + idx).to_u8() } else { (65 + idx - 26).to_u8() }
+        b.push_byte(ch)
+    }
+    b.to_str() ?? ""
+}
+
+priv fn pick_items(mut t: std.Tape, max_count: u64) -> Vec<Item> {
+    let n = t.pick(max_count + 1)
+    let out: Vec<Item> = Vec.with_capacity(n)
+    for _ in 0..n {
+        let label = pick_alpha(mut t, 12)
+        let detail = "/$label"
+        out.push(Item { label, detail })
+    }
+    out
+}
+
+test "filter empty query returns all" {
+    let items = [
+        Item { label: "project-a", detail: "/repos/project-a" },
+        Item { label: "project-b", detail: "/repos/project-b" },
+    ]
+    let res = filter(items, "")
+    assert res.len() == 2
+    assert res[0] == items[0] && res[1] == items[1]
+}
+
+test "filter matches by label" {
+    let items = [
+        Item { label: "frontend", detail: "/repos/frontend" },
+        Item { label: "backend", detail: "/repos/backend" },
+        Item { label: "api", detail: "/repos/api" },
+    ]
+    let res = filter(items, "front")
+    assert res.len() == 1
+    assert res[0].label == "frontend"
+}
+
+test "filter matches by detail" {
+    let items = [
+        Item { label: "app", detail: "/home/user/repos/app" },
+        Item { label: "lib", detail: "/home/user/libs/lib" },
+    ]
+    let res = filter(items, "libs")
+    assert res.len() == 1
+    assert res[0].label == "lib"
+}
+
+test "filter works when detail is empty" {
+    let items = [
+        Item { label: "dotnet run --project Api" },
+        Item { label: "dotnet watch --project Web" },
+    ]
+    let res = filter(items, "watch")
+    assert res.len() == 1
+    assert res[0].label == "dotnet watch --project Web"
+}
+
+test "filter is case insensitive" {
+    let items = [Item { label: "MyProject", detail: "/repos/MyProject" }]
+    let queries = ["myproject", "MYPROJECT", "MyProject", "myPROJECT"]
+    for q in queries {
+        let res = filter(items, q)
+        assert res.len() == 1
+    }
+}
+
+test "filter no matches returns empty" {
+    let items = [
+        Item { label: "frontend", detail: "/repos/frontend" },
+        Item { label: "backend", detail: "/repos/backend" },
+    ]
+    let res = filter(items, "nonexistent")
+    assert res.is_empty()
+}
+
+test "filter partial matches" {
+    let items = [Item { label: "my-awesome-project", detail: "/repos/my-awesome-project" }]
+    let partials = ["my", "awesome", "project", "my-awesome", "awesome-project"]
+    for q in partials {
+        let res = filter(items, q)
+        assert res.len() == 1
+    }
+}
+
+test "filter empty item list" {
+    let items: Vec<Item> = []
+    let res = filter(items, "anything")
+    assert res.is_empty()
+}
+
+test "filter fuzzy matches out of order" {
+    let items = [
+        Item { label: "dev-cli", detail: "/repos/dev-cli" },
+        Item { label: "frontend", detail: "/repos/frontend" },
+    ]
+    let res = filter(items, "dc")
+    assert res.len() == 1
+    assert res[0].label == "dev-cli"
+}
+
+test "filter fuzzy ranks better matches first" {
+    let items = [
+        Item { label: "other-project", detail: "/repos/other-project" },
+        Item { label: "dev-cli", detail: "/repos/dev-cli" },
+        Item { label: "xdevxcli", detail: "/repos/xdevxcli" },
+    ]
+    let res = filter(items, "devcli")
+    assert res.len() == 2
+    assert res[0].label == "dev-cli"
+}
+
+test "filter prefers word boundary matches" {
+    let items = [
+        Item { label: "xdev", detail: "/repos/xdev" },
+        Item { label: "dev-cli", detail: "/repos/dev-cli" },
+    ]
+    let res = filter(items, "dev")
+    assert res.len() == 2
+    assert res[0].label == "dev-cli"
+}
+
+test "filter matches Norwegian characters" {
+    let items = [
+        Item { label: "øl-project", detail: "/repos/øl-project" },
+        Item { label: "særen", detail: "/repos/særen" },
+        Item { label: "håland", detail: "/repos/håland" },
+    ]
+
+    let r1 = filter(items, "øl")
+    assert r1.len() == 1 && r1[0].label == "øl-project"
+
+    let r2 = filter(items, "sæ")
+    assert r2.len() == 1 && r2[0].label == "særen"
+
+    let r3 = filter(items, "hå")
+    assert r3.len() == 1 && r3[0].label == "håland"
+}
+
+test "filter Norwegian case insensitive" {
+    let items = [
+        Item { label: "ØL-PROJECT", detail: "/repos/ØL-PROJECT" },
+        Item { label: "SÆREN", detail: "/repos/SÆREN" },
+        Item { label: "HÅLAND", detail: "/repos/HÅLAND" },
+    ]
+
+    assert filter(items, "øl")[0].label == "ØL-PROJECT"
+    assert filter(items, "øL")[0].label == "ØL-PROJECT"
+    assert filter(items, "ØL")[0].label == "ØL-PROJECT"
+    assert filter(items, "sæ")[0].label == "SÆREN"
+    assert filter(items, "SÆ")[0].label == "SÆREN"
+    assert filter(items, "hå")[0].label == "HÅLAND"
+    assert filter(items, "HÅ")[0].label == "HÅLAND"
+}
+
+test "filter Norwegian fuzzy matching" {
+    let items = [
+        Item { label: "første-prosjekt", detail: "/repos/første-prosjekt" },
+        Item { label: "anden-prosjekt", detail: "/repos/anden-prosjekt" },
+    ]
+
+    let r1 = filter(items, "fp")
+    assert r1.len() == 1 && r1[0].label == "første-prosjekt"
+
+    let r2 = filter(items, "ap")
+    assert r2.len() == 1 && r2[0].label == "anden-prosjekt"
+}
+
+test "filter Norwegian word boundary" {
+    let items = [
+        Item { label: "xølx", detail: "/repos/xølx" },
+        Item { label: "øl-project", detail: "/repos/øl-project" },
+    ]
+    let res = filter(items, "øl")
+    assert res.len() == 2
+    assert res[0].label == "øl-project"
+}
+
+test "score matches all characters in order" {
+    assert fuzzy_score("abc", "abc").is_some()
+    assert fuzzy_score("abc", "aXbXc").is_some()
+    assert fuzzy_score("dc", "dev-cli").is_some()
+    assert fuzzy_score("fnt", "frontend").is_some()
+    assert fuzzy_score("abc", "cba").is_none()
+    assert fuzzy_score("abc", "ab").is_none()
+    assert fuzzy_score("xyz", "abc").is_none()
+}
+
+test "score consecutive matches score higher" {
+    let consecutive = fuzzy_score("dev", "dev-cli") ?? -1
+    let scattered = fuzzy_score("dev", "dXeXv") ?? -1
+    assert consecutive > scattered
+}
+
+test "score word boundary matches score higher" {
+    let at_start = fuzzy_score("dev", "dev-cli") ?? -1
+    let in_middle = fuzzy_score("dev", "mydev") ?? -1
+    assert at_start > in_middle
+}
+
+// Property-based tests (native Blood std.Tape)
+
+test "prop: score is non-negative when matched" (seed: u64, mut t: std.Tape) {
+    let q = pick_alpha(mut t, 12)
+    let target = pick_alpha(mut t, 16)
+    let ok = match fuzzy_score(q, target) {
+        .Some(s) => s >= 0,
+        .None => true,
+    }
+    assert ok
+}
+
+test "prop: empty query always matches" (seed: u64, mut t: std.Tape) {
+    let target = pick_alpha(mut t, 16)
+    assert fuzzy_score("", target).is_some()
+}
+
+test "prop: ascii query longer than target never matches" (seed: u64, mut t: std.Tape) {
+    let target = pick_alpha(mut t, 10)
+    let extra = pick_alpha(mut t, 5)
+    let q = "${target}a${extra}"
+    assert fuzzy_score(q, target).is_none()
+}
+
+test "prop: exact match always succeeds" (seed: u64, mut t: std.Tape) {
+    let s = pick_alpha(mut t, 16)
+    assert fuzzy_score(s, s).is_some()
+}
+
+test "prop: prefix always matches" (seed: u64, mut t: std.Tape) {
+    let tail = pick_alpha(mut t, 15)
+    let target = "a${tail}"
+    let half = target.len() / 2
+    let prefix_len = if half > 0 { half } else { 1 }
+    let prefix = target[0..prefix_len].clone()
+    assert fuzzy_score(prefix, target).is_some()
+}
+
+test "prop: filter_indices returns valid distinct indices in bounds" (seed: u64, mut t: std.Tape) {
+    let items = pick_items(mut t, 12)
+    let q = pick_alpha(mut t, 6)
+    let indices = filter_indices(items, q)
+    let seen: Set<u64> = Set.new()
+    for idx in indices {
+        assert idx < items.len()
+        assert seen.insert(idx)
+    }
+}
+
+test "prop: filter result never larger than input" (seed: u64, mut t: std.Tape) {
+    let items = pick_items(mut t, 12)
+    let q = pick_alpha(mut t, 6)
+    let res = filter(items, q)
+    assert res.len() <= items.len()
+}
+
+test "prop: empty query returns all items" (seed: u64, mut t: std.Tape) {
+    let items = pick_items(mut t, 12)
+    let res = filter(items, "")
+    assert res.len() == items.len()
+}
+
+test "prop: filtering is idempotent" (seed: u64, mut t: std.Tape) {
+    let items = pick_items(mut t, 12)
+    let q = pick_alpha(mut t, 6)
+    let first = filter(items, q)
+    let second = filter(first.view_of(), q)
+    assert first.len() == second.len()
+    for i in 0..first.len() {
+        assert first[i] == second[i]
+    }
+}
