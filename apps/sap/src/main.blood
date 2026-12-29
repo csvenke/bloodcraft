@@ -1,0 +1,241 @@
+namespace sap
+
+priv const VERSION: str = "0.1.0" // x-release-please-version
+
+@derive(cli.Command, Eq, Show)
+pub enum Cli {
+    @cli.Command(root: true)
+    Default {
+        @cli.Command(short: "v", help: "print version")
+        version: bool,
+    },
+    /// Initialize a new bare worktree repository
+    Init {
+        @cli.Command(positional: true, value_name: "NAME", help: "directory name for the repository")
+        name: str,
+        @cli.Command(short: "b", default: "master", value_name: "BRANCH", help: "initial default branch name")
+        branch: str,
+        @cli.Command(help: "skip creating the nix devkit worktree")
+        no_nix: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Clone a repository as a bare worktree container
+    Clone {
+        @cli.Command(positional: true, value_name: "URL", help: "git repository URL to clone")
+        url: str,
+        @cli.Command(positional: true, value_name: "DIR", help: "optional target directory name")
+        dir: Option<str>,
+        @cli.Command(help: "skip creating the nix devkit worktree")
+        no_nix: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Create a new worktree and run setup hooks
+    Add {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree directory name")
+        name: str,
+        @cli.Command(short: "t", long: "type", default: "feature", value_name: "TYPE", help: "branch prefix type")
+        branch_type: str,
+        @cli.Command(short: "b", value_name: "BRANCH", help: "explicit branch name (overrides --type)")
+        branch: Option<str>,
+        @cli.Command(value_name: "REF", help: "base ref or commit to branch from")
+        from: Option<str>,
+        @cli.Command(short: "e", help: "attach worktree to an existing local or remote branch")
+        existing: bool,
+        @cli.Command(help: "skip running after-worktree-add hook")
+        no_hooks: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Switch to another worktree (interactive picker if no name given)
+    @cli.Command(alias: "sw")
+    Switch {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree name or branch")
+        name: Option<str>,
+        @cli.Command(short: "p", help: "print selected worktree path to stdout")
+        print_path: bool,
+    },
+    /// List worktrees in the current repository
+    @cli.Command(alias: "ls")
+    List {
+        @cli.Command(help: "output worktrees as JSON")
+        json: bool,
+    },
+    /// Remove a worktree (interactive picker if no name given)
+    @cli.Command(alias: "rm")
+    Remove {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree name or branch")
+        name: Option<str>,
+        @cli.Command(short: "f", help: "force removal of dirty or locked worktree")
+        force: bool,
+        @cli.Command(short: "D", help: "also delete the worktree's branch")
+        delete_branch: bool,
+    },
+    /// Prune stale worktrees and delete their branches
+    Prune {
+        @cli.Command(help: "show what would be pruned without making changes")
+        dry_run: bool,
+        @cli.Command(help: "prune worktrees without deleting branches")
+        keep_branches: bool,
+        @cli.Command(short: "f", help: "force-delete unmerged branches (-D instead of -d)")
+        force: bool,
+    },
+    /// Fetch origin, fast-forward main worktree, and rebase current branch
+    Sync,
+    /// Repair and upgrade an existing worktree repository layout
+    Migrate {
+        @cli.Command(help: "skip updating the nix devkit flake")
+        no_nix: bool,
+    },
+    /// Print the worktree repository root path
+    Root {
+        @cli.Command(long: "name", help: "print only the repository base directory name")
+        name_only: bool,
+    },
+    /// Print shell integration script (eval "$(sap shell-init bash)")
+    ShellInit {
+        @cli.Command(positional: true, default: "bash", value_name: "SHELL", help: "target shell (bash)")
+        shell: str,
+        @cli.Command(help: "include gwi/gwc/gwa/gws/gwr/gwp/gwm/gsm aliases")
+        aliases: bool,
+    },
+}
+
+pub fn sap_spec() -> cli.Spec {
+    let spec = cli.root("sap", "Git worktree manager for the terminal")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["sap <command> [options]"])
+}
+
+priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${s}\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Error: ${e}")
+            1u8
+        },
+    }
+}
+
+priv fn write_cd_file(target: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(cd_file) = std.sys.Env.var("SAP_CD_FILE") else {
+        return 0u8
+    }
+    if cd_file.is_empty() {
+        return 0u8
+    }
+    try {
+        std.sys.write_text(cd_file, target)?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Error: ${e}")
+            1u8
+        },
+    }
+}
+
+priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
+    std.sys.Fs,
+    Git,
+    Tools,
+    Picker,
+} fails { Error } {
+    match move cmd {
+        .Default { .. } => empty_output(),
+        .Init { name, branch, no_nix, print_path } =>
+            cmd_init(cwd, name, branch, InitOptions { no_nix, print_path })?,
+        .Clone { url, dir, no_nix, print_path } =>
+            cmd_clone(cwd, url, dir, CloneOptions { no_nix, print_path })?,
+        .Add { name, branch_type, branch, from, existing, no_hooks, print_path } =>
+            cmd_add(cwd, name, AddOptions {
+                branch_type,
+                branch,
+                from_ref: from,
+                existing,
+                no_hooks,
+                print_path,
+            })?,
+        .Switch { name, print_path } => cmd_switch(cwd, name, print_path)?,
+        .List { json } => cmd_list(cwd, json)?,
+        .Remove { name, force, delete_branch } =>
+            cmd_remove(cwd, name, RemoveOptions { force, delete_branch })?,
+        .Prune { dry_run, keep_branches, force } =>
+            cmd_prune(cwd, PruneOptions { dry_run, keep_branches, force })?,
+        .Sync => cmd_sync(cwd)?,
+        .Migrate { no_nix } => cmd_migrate(cwd, no_nix)?,
+        .Root { name_only } => cmd_root(cwd, name_only)?,
+        .ShellInit { shell, aliases } => cmd_shell_init(shell, aliases)?,
+    }
+}
+
+pub fn run_cli(args: [str], cwd: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    std.sys.Fs,
+    Git,
+    Tools,
+    Picker,
+} {
+    let parsed = try { cli.parse_spec<Cli>(sap_spec(), args)? } catch {
+        u => return cli.report(move u),
+    }
+
+    if parsed is .Default { version } {
+        if version {
+            return write_line(VERSION)
+        }
+        let help = cli.help(sap_spec(), cli.ROOT_CMD, .Short)
+        let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(help)
+        match move outcome {
+            .Ok(_) | .Err(_) => (),
+        }
+        return 1u8
+    }
+
+    let out = try { dispatch(move parsed, cwd)? } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+            return 1u8
+        },
+    }
+
+    for note in out.notes {
+        std.sys.Stdio.eprintln(note)
+    }
+
+    if out.cd_target is .Some(target) {
+        let rc = write_cd_file(target)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+
+    for line in out.stdout {
+        let rc = write_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        Git.Live,
+        Tools.Live,
+        Picker.Live,
+    } {
+        let raw_args = std.os.args()
+        run_cli(raw_args.view_of(), ".")
+    }
+}

@@ -1,0 +1,45 @@
+namespace sap
+
+test "build_clone_args terminates options before url" {
+    let args = build_clone_args("https://github.com/org/repo.git")
+    assert args == [
+        "clone",
+        "--bare",
+        "--config",
+        "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
+        "--",
+        "https://github.com/org/repo.git",
+        ".git",
+    ]
+}
+
+test "build_worktree_add_args uses -b not -B and includes --" {
+    let new_wt = build_worktree_add_args("/r/feat", "feature/feat", false, .None)
+    assert new_wt == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat"]
+
+    let from_wt = build_worktree_add_args("/r/feat", "feature/feat", false, .Some("origin/main"))
+    assert from_wt == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat", "origin/main"]
+
+    let existing_wt = build_worktree_add_args("/r/feat", "fix/bug", true, .None)
+    assert existing_wt == ["worktree", "add", "--", "/r/feat", "fix/bug"]
+}
+
+test "build_orphan_and_locked_args support slashed branch names" {
+    let orphan = build_orphan_locked_args("/r/release-v1", "release/v1")
+    assert orphan == ["worktree", "add", "--orphan", "-b", "release/v1", "--lock", "--", "/r/release-v1"]
+
+    let locked = build_worktree_locked_args("/r/release-v1", "release/v1")
+    assert locked == ["worktree", "add", "--lock", "--", "/r/release-v1", "release/v1"]
+}
+
+test "build_remove_delete_ff_and_rebase_args include -- and safe flags" {
+    assert build_worktree_remove_args("/r/old", false) == ["worktree", "remove", "--", "/r/old"]
+    assert build_worktree_remove_args("/r/old", true) == ["worktree", "remove", "--force", "--force", "--", "/r/old"]
+
+    assert build_delete_branch_args("feature/old", false) == ["branch", "-d", "--", "feature/old"]
+    assert build_delete_branch_args("feature/old", true) == ["branch", "-D", "--", "feature/old"]
+
+    assert build_set_upstream_args("release/v1") == ["branch", "--set-upstream-to=origin/release/v1", "--", "release/v1"]
+    assert build_ff_only_args("origin/main") == ["merge", "--ff-only", "--", "origin/main"]
+    assert build_rebase_args("origin/main") == ["rebase", "--", "origin/main"]
+}

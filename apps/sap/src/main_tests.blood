@@ -1,0 +1,77 @@
+namespace sap
+
+priv layer TestCdEnv(cd_file: str): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if name == "SAP_CD_FILE" { .Some(cd_file.clone()) } else { .None }
+    }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "test" }
+}
+
+priv layer QuietStdio: std.sys.Stdio {
+    fn read_in(mut _b: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(_bytes: [u8]) fails { std.sys.IoError } {}
+    fn write_err_bytes(_bytes: [u8]) fails { std.sys.IoError } {}
+    fn eprintln(_msg: str) {}
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+test "cli parses init defaults to master" {
+    let parsed = cli.parse_spec<Cli>(sap_spec(), ["init", "my-repo"])?
+    assert parsed == .Init { name: "my-repo", branch: "master", no_nix: false, print_path: false }
+}
+
+test "cli parses add with flags" {
+    let parsed = cli.parse_spec<Cli>(
+        sap_spec(),
+        ["add", "auth", "-t", "fix", "--from", "origin/main", "--no-hooks", "-p"],
+    )?
+    assert parsed == .Add {
+        name: "auth",
+        branch_type: "fix",
+        branch: .None,
+        from: .Some("origin/main"),
+        existing: false,
+        no_hooks: true,
+        print_path: true,
+    }
+}
+
+test "cli parses aliases, prune -f, and shell-init" {
+    let sw = cli.parse_spec<Cli>(sap_spec(), ["sw", "main"])?
+    assert sw == .Switch { name: .Some("main"), print_path: false }
+
+    let ls = cli.parse_spec<Cli>(sap_spec(), ["ls", "--json"])?
+    assert ls == .List { json: true }
+
+    let rm = cli.parse_spec<Cli>(sap_spec(), ["rm", "old", "-f", "-D"])?
+    assert rm == .Remove { name: .Some("old"), force: true, delete_branch: true }
+
+    let pr = cli.parse_spec<Cli>(sap_spec(), ["prune", "--dry-run", "-f"])?
+    assert pr == .Prune { dry_run: true, keep_branches: false, force: true }
+
+    let root = cli.parse_spec<Cli>(sap_spec(), ["root", "--name"])?
+    assert root == .Root { name_only: true }
+
+    let sh = cli.parse_spec<Cli>(sap_spec(), ["shell-init", "bash", "--aliases"])?
+    assert sh == .ShellInit { shell: "bash", aliases: true }
+}
+
+test "run_cli writes SAP_CD_FILE on switch" {
+    provide {
+        std.sys.MemFs,
+        TestCdEnv("/tmp/sap-cd"),
+        QuietStdio,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockTools(false, false),
+        MockPicker(.None),
+    } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let rc = run_cli(["switch", "login"], "/repos/app.git/main")
+        assert rc == 0u8
+        assert std.sys.Fs.read_text("/tmp/sap-cd")? == "/repos/app.git/login"
+    }
+}

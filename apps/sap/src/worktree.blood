@@ -1,0 +1,386 @@
+namespace sap
+
+@derive(Eq, Show, std.Json)
+pub struct Worktree {
+    pub path: str,
+    pub head: str,
+    pub branch: Option<str>,
+    pub bare: bool,
+    pub detached: bool,
+    pub locked: bool,
+    pub lock_reason: Option<str>,
+    pub prunable: bool,
+    pub prunable_reason: Option<str>,
+}
+
+priv const BRANCH_PREFIX: str = "refs/heads/"
+
+priv fn strip_prefix(s: str, prefix: str) -> Option<str> {
+    if !s.starts_with(prefix) {
+        return .None
+    }
+    .Some(s[prefix.len()..s.len()].clone())
+}
+
+priv fn flush_entry(mut out: Vec<Worktree>, move current: Option<Worktree>) {
+    if move current is .Some(wt) {
+        out.push(move wt)
+    }
+}
+
+/// Parses the output of `git worktree list --porcelain` into structured `Worktree` entries.
+pub fn parse_porcelain(input: str) -> Vec<Worktree> {
+    let out: Vec<Worktree> = []
+    let current: Option<Worktree> = .None
+
+    for raw_line in input.lines() {
+        let line = if raw_line.ends_with("\r") {
+            raw_line[0..(raw_line.len() - 1)].clone()
+        } else {
+            raw_line.clone()
+        }
+
+        if line.is_empty() {
+            flush_entry(mut out, std.mem.take(mut current))
+            continue
+        }
+
+        if strip_prefix(line, "worktree ") is .Some(path) {
+            flush_entry(mut out, std.mem.take(mut current))
+            current = .Some(Worktree {
+                path,
+                head: "",
+                branch: .None,
+                bare: false,
+                detached: false,
+                locked: false,
+                lock_reason: .None,
+                prunable: false,
+                prunable_reason: .None,
+            })
+            continue
+        }
+
+        let .Some(wt) = std.mem.take(mut current) else {
+            continue
+        }
+
+        if strip_prefix(line, "HEAD ") is .Some(head) {
+            wt.head = head
+        } else if strip_prefix(line, "branch ") is .Some(ref_name) {
+            let short = strip_prefix(ref_name, BRANCH_PREFIX) ?? ref_name
+            wt.branch = .Some(short)
+        } else if line == "bare" {
+            wt.bare = true
+        } else if line == "detached" {
+            wt.detached = true
+        } else if line == "locked" {
+            wt.locked = true
+        } else if strip_prefix(line, "locked ") is .Some(reason) {
+            wt.locked = true
+            wt.lock_reason = .Some(reason)
+        } else if line == "prunable" {
+            wt.prunable = true
+        } else if strip_prefix(line, "prunable ") is .Some(reason) {
+            wt.prunable = true
+            wt.prunable_reason = .Some(reason)
+        }
+
+        current = .Some(move wt)
+    }
+
+    flush_entry(mut out, move current)
+    out
+}
+
+/// Returns the leaf directory name of a worktree path.
+pub fn worktree_name(wt: Worktree) -> str {
+    std.path.file_name(wt.path) ?? wt.path.clone()
+}
+
+/// Returns the short commit hash (up to 7 characters) for a worktree HEAD.
+pub fn short_head(head: str) -> str {
+    if head.len() <= 7 {
+        return head.clone()
+    }
+    let end = head.floor_char_boundary(7)
+    head[0..end].clone()
+}
+
+/// Returns the display label for a worktree's branch/HEAD state.
+pub fn worktree_ref_label(wt: Worktree) -> str {
+    if wt.bare {
+        return "(bare)"
+    }
+    if wt.branch is .Some(b) {
+        return b.clone()
+    }
+    if wt.detached {
+        let sha = short_head(wt.head)
+        if sha.is_empty() {
+            return "(detached)"
+        }
+        return "detached@${sha}"
+    }
+    "(unknown)"
+}
+
+/// Returns human-readable status badges for a worktree (e.g. "locked, prunable").
+pub fn worktree_flags(wt: Worktree) -> Vec<str> {
+    let flags: Vec<str> = []
+    if wt.bare {
+        flags.push("bare")
+    }
+    if wt.locked {
+        flags.push("locked")
+    }
+    if wt.prunable {
+        flags.push("prunable")
+    }
+    flags
+}
+
+/// Validates a worktree directory name: single safe path component, not starting with `-`,
+/// and not colliding with reserved container entries (`.git`, `.shared`, `.hooks`).
+pub fn validate_worktree_name(name: str) fails { Error } {
+    if name.is_empty() {
+        fail .InvalidArgument { detail: "worktree name cannot be empty" }
+    }
+    if name.starts_with("-") {
+        fail .InvalidArgument { detail: "worktree name cannot start with '-': ${name}" }
+    }
+    if name == "." || name == ".." || name.contains("/") || name.contains("\\") {
+        fail .InvalidArgument { detail: "worktree name must be a single directory name: ${name}" }
+    }
+    if name == ".git" || name == ".shared" || name == ".hooks" {
+        fail .InvalidArgument { detail: "reserved worktree container name: ${name}" }
+    }
+}
+
+/// Validates a git branch name against empty values, leading `-`, traversal (`..`), and whitespace.
+pub fn validate_branch_name(branch: str) fails { Error } {
+    if branch.is_empty() {
+        fail .InvalidArgument { detail: "branch name cannot be empty" }
+    }
+    if branch.starts_with("-") {
+        fail .InvalidArgument { detail: "branch name cannot start with '-': ${branch}" }
+    }
+    if branch.starts_with("/") || branch.ends_with("/") || branch.contains("//") || branch.contains("..") || branch.contains("\\") {
+        fail .InvalidArgument { detail: "invalid branch name: ${branch}" }
+    }
+    let bytes: [u8] = branch
+    for b in bytes {
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            fail .InvalidArgument { detail: "branch name cannot contain whitespace: ${branch}" }
+        }
+    }
+}
+
+/// Validates a git ref/commit argument against empty values and leading `-` option injection.
+pub fn validate_ref(ref_name: str) fails { Error } {
+    if ref_name.is_empty() {
+        fail .InvalidArgument { detail: "ref cannot be empty" }
+    }
+    if ref_name.starts_with("-") {
+        fail .InvalidArgument { detail: "ref cannot start with '-': ${ref_name}" }
+    }
+}
+
+/// Validates a git clone URL against empty values and leading `-` option injection.
+pub fn validate_url(url: str) fails { Error } {
+    let trimmed = url.trim()
+    if trimmed.is_empty() {
+        fail .InvalidArgument { detail: "repository URL cannot be empty" }
+    }
+    if trimmed.starts_with("-") {
+        fail .InvalidArgument { detail: "repository URL cannot start with '-': ${url}" }
+    }
+}
+
+/// Derives a safe single-level directory name for a branch (e.g. `release/v1` -> `release-v1`).
+pub fn worktree_dir_name_for_branch(branch: str) -> str fails { Error } {
+    validate_branch_name(branch)?
+    let dir_name = branch.replace("/", "-")
+    validate_worktree_name(dir_name)?
+    dir_name
+}
+
+/// Extracts the target directory name from a git clone URL (HTTPS, SSH, or local path).
+/// Preserves `.git` suffix to match bare worktree container convention (e.g. `foo.git`).
+pub fn repo_dir_from_url(url: str) -> str fails { Error } {
+    validate_url(url)?
+    let trimmed = url.trim()
+    while trimmed.ends_with("/") {
+        trimmed = trimmed[0..(trimmed.len() - 1)].clone()
+    }
+    if trimmed.is_empty() {
+        fail .InvalidArgument { detail: "repository URL cannot be empty" }
+    }
+
+    // Find the last '/' or ':' separator (for SCP-style `git@host:repo.git`).
+    let bytes: [u8] = trimmed
+    let last_sep: Option<u64> = .None
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == '/' || b == ':' {
+            last_sep = .Some(i)
+        }
+    }
+
+    let leaf = match last_sep {
+        .Some(idx) => trimmed[(idx + 1)..trimmed.len()].clone(),
+        .None => trimmed.clone(),
+    }
+
+    if leaf.is_empty() || leaf == "." || leaf == ".." || leaf.starts_with("-") {
+        fail .InvalidArgument { detail: "cannot determine directory name from URL: ${url}" }
+    }
+    leaf
+}
+
+/// Resolves the branch name for `sap add`.
+pub fn resolve_add_branch(
+    worktree_name: str,
+    branch_type: str,
+    explicit_branch: Option<str>,
+    existing: bool,
+) -> str {
+    if explicit_branch is .Some(b) {
+        return b.clone()
+    }
+    if existing {
+        return worktree_name.clone()
+    }
+    if branch_type.is_empty() {
+        return worktree_name.clone()
+    }
+    "${branch_type}/${worktree_name}"
+}
+
+/// Strips `origin/` (or any leading `refs/remotes/origin/`) from a symbolic ref output.
+pub fn parse_main_branch(raw: str) -> str fails { Error } {
+    let trimmed = raw.trim()
+    let stripped = strip_prefix(trimmed, "refs/remotes/origin/")
+        ?? strip_prefix(trimmed, "origin/")
+        ?? trimmed
+    if stripped.is_empty() || stripped == "HEAD" {
+        fail .CommandFailed {
+            command: "git rev-parse",
+            detail: "could not determine default branch from origin/HEAD",
+        }
+    }
+    stripped
+}
+
+/// Finds the worktree checked out on `branch_name`, if any.
+pub fn find_by_branch(worktrees: [Worktree], branch_name: str) -> Option<Worktree> {
+    for wt in worktrees {
+        if !wt.bare {
+            if wt.branch is .Some(b) {
+                if b == branch_name {
+                    return .Some(wt.clone())
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Filters out bare worktrees (for switching / removing).
+pub fn non_bare_worktrees(worktrees: [Worktree]) -> Vec<Worktree> {
+    [wt.clone() for wt in worktrees if !wt.bare]
+}
+
+/// Collects branches belonging to prunable worktrees (deduplicated, preserving order).
+pub fn prunable_branches(worktrees: [Worktree]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for wt in worktrees {
+        if wt.prunable {
+            if wt.branch is .Some(b) {
+                if seen.insert(b.clone()) {
+                    out.push(b.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Matches a user query against non-bare worktrees by exact dir name, exact branch,
+/// or exact path.
+pub fn match_worktree(worktrees: [Worktree], query: str) -> Option<Worktree> {
+    let candidates = non_bare_worktrees(worktrees)
+    for wt in candidates {
+        if worktree_name(wt) == query {
+            return .Some(wt.clone())
+        }
+    }
+    for wt in candidates {
+        if wt.branch is .Some(b) {
+            if b == query {
+                return .Some(wt.clone())
+            }
+        }
+    }
+    for wt in candidates {
+        if wt.path == query {
+            return .Some(wt.clone())
+        }
+    }
+    .None
+}
+
+priv fn pad_right(s: str, target_chars: u64) -> str {
+    let cur = std.text.char_count(s)
+    if cur >= target_chars {
+        return s.clone()
+    }
+    let out = s.clone()
+    for _ in 0..(target_chars - cur) {
+        out.push(" ")
+    }
+    out
+}
+
+/// Formats worktrees as an aligned human-readable table.
+pub fn format_worktree_table(worktrees: [Worktree], current_dir: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let refs: Vec<str> = []
+    let flags_col: Vec<str> = []
+    let markers: Vec<str> = []
+
+    let max_name: u64 = 0
+    let max_ref: u64 = 0
+
+    for wt in worktrees {
+        let name = worktree_name(wt)
+        let ref_lbl = worktree_ref_label(wt)
+        let fl = worktree_flags(wt)
+        let fl_str = if fl.is_empty() { "" } else { "[${std.text.join(fl, ", ")}]" }
+        let is_cur = !wt.bare
+            && !current_dir.is_empty()
+            && (current_dir == wt.path || current_dir.starts_with("${wt.path}/"))
+        let marker = if is_cur { "*" } else { " " }
+
+        max_name = std.num.max(max_name, std.text.char_count(name))
+        max_ref = std.num.max(max_ref, std.text.char_count(ref_lbl))
+
+        names.push(move name)
+        refs.push(move ref_lbl)
+        flags_col.push(move fl_str)
+        markers.push(move marker)
+    }
+
+    let lines: Vec<str> = []
+    for i in 0..worktrees.len() {
+        let wt = worktrees[i]
+        let line = "${markers[i]} ${pad_right(names[i], max_name)}  ${pad_right(refs[i], max_ref)}  ${wt.path}"
+        if !flags_col[i].is_empty() {
+            line.push("  ")
+            line.push(flags_col[i])
+        }
+        lines.push(move line)
+    }
+    lines
+}

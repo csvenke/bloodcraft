@@ -1,0 +1,59 @@
+namespace sap
+
+priv const ICON_WORKTREE: str = ""
+priv const ICON_LOCKED: str = ""
+priv const ICON_PRUNABLE: str = ""
+
+pub fn worktree_icon(wt: Worktree) -> str {
+    if wt.prunable {
+        return ICON_PRUNABLE
+    }
+    if wt.locked {
+        return ICON_LOCKED
+    }
+    ICON_WORKTREE
+}
+
+pub fn worktree_picker_detail(wt: Worktree, current_dir: str) -> str {
+    let parts: Vec<str> = [worktree_ref_label(wt)]
+    let is_cur = !wt.bare
+        && !current_dir.is_empty()
+        && (current_dir == wt.path || current_dir.starts_with("${wt.path}/"))
+    if is_cur {
+        parts.push("current")
+    }
+    for flag in worktree_flags(wt) {
+        parts.push(flag.clone())
+    }
+    std.text.join(parts, " · ")
+}
+
+pub service Picker {
+    fn pick(title: str, worktrees: [Worktree], current_dir: str) -> Option<Worktree> fails { Error }
+}
+
+pub layer Picker.Live: Picker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick(title: str, worktrees: [Worktree], current_dir: str) -> Option<Worktree> fails { Error } {
+        let items = [
+            picker.Item {
+                label: worktree_name(wt),
+                detail: worktree_picker_detail(wt, current_dir),
+                icon: worktree_icon(wt),
+            }
+            for wt in worktrees
+        ]
+        let chosen = try { picker.run(items.view_of(), picker.Config { title: title.clone() })? } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(worktrees[idx].clone()),
+            .None => .None,
+        }
+    }
+}

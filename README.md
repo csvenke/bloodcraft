@@ -9,6 +9,7 @@ Personal developer tools written in [Blood](https://github.com/anomalyco/blood).
 | [`dev`](apps/dev/) | Effortless project navigation for the terminal |
 | [`llm`](apps/llm/) | Effortless LLM-assisted developer workflows for the terminal |
 | [`run`](apps/run/) | Interactive project script runner for the terminal |
+| [`sap`](apps/sap/) | Git worktree manager for the terminal |
 
 ## Install
 

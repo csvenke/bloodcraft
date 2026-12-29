@@ -47,6 +47,19 @@
           "path": "src/main.blood"
         }
       ]
+    },
+    "apps/sap": {
+      "component": "sap",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "package.blood"
+        },
+        {
+          "type": "generic",
+          "path": "src/main.blood"
+        }
+      ]
     }
   }
 }

@@ -1,0 +1,467 @@
+namespace sap
+
+@derive(Eq, Show)
+pub struct Output {
+    pub stdout: Vec<str>,
+    pub notes: Vec<str>,
+    pub cd_target: Option<str> = .None,
+}
+
+@derive(Copy, Eq)
+pub struct InitOptions {
+    pub no_nix: bool = false,
+    pub print_path: bool = false,
+}
+
+@derive(Copy, Eq)
+pub struct CloneOptions {
+    pub no_nix: bool = false,
+    pub print_path: bool = false,
+}
+
+@derive(Eq)
+pub struct AddOptions {
+    pub branch_type: str = "feature",
+    pub branch: Option<str> = .None,
+    pub from_ref: Option<str> = .None,
+    pub existing: bool = false,
+    pub no_hooks: bool = false,
+    pub print_path: bool = false,
+}
+
+@derive(Copy, Eq)
+pub struct RemoveOptions {
+    pub force: bool = false,
+    pub delete_branch: bool = false,
+}
+
+@derive(Copy, Eq)
+pub struct PruneOptions {
+    pub dry_run: bool = false,
+    pub keep_branches: bool = false,
+    pub force: bool = false,
+}
+
+priv fn empty_output() -> Output {
+    Output { stdout: [], notes: [], cd_target: .None }
+}
+
+priv fn path_output(path: str, print_path: bool, move notes: Vec<str>) -> Output {
+    let stdout: Vec<str> = if print_path { [path.clone()] } else { [] }
+    Output {
+        stdout,
+        notes,
+        cd_target: .Some(path.clone()),
+    }
+}
+
+priv fn resolve_cwd(cwd: str) -> str needs { std.sys.Fs } {
+    if !cwd.is_empty() && cwd != "." {
+        return cwd.clone()
+    }
+    try { std.sys.Fs.resolve(".")? } catch {
+        std.sys.IoError { .. } => ".",
+    }
+}
+
+priv fn is_within_path(dir: str, root: str) -> bool {
+    !dir.is_empty() && (dir == root || dir.starts_with("${root}/"))
+}
+
+priv fn ensure_empty_or_new_dir(path: str) needs { std.sys.Fs } fails { Error } {
+    let exists = try { std.sys.Fs.exists(path)? } catch {
+        err => fail .Io { detail: "${err.kind}: ${err.path}" },
+    }
+    if exists {
+        let entries = try { std.sys.Fs.list(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+        if !entries.is_empty() {
+            fail .DirectoryNotEmpty { path: path.clone() }
+        }
+    }
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        err => fail .Io { detail: "${err.kind}: ${err.path}" },
+    }
+}
+
+/// `sap init <name> [-b <branch>] [--no-nix]`
+pub fn cmd_init(
+    cwd: str,
+    name: str,
+    branch: str,
+    options: InitOptions,
+) -> Output needs { std.sys.Fs, Git, Tools } fails { Error } {
+    if name.is_empty() || name.starts_with("-") {
+        fail .InvalidArgument { detail: "invalid repository name: ${name}" }
+    }
+    let dir_name = worktree_dir_name_for_branch(branch)?
+
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = if name.starts_with("/") {
+        name.clone()
+    } else {
+        std.path.join(resolved_cwd, name)
+    }
+
+    ensure_empty_or_new_dir(repo_base)?
+
+    Git.init_bare(repo_base, branch)?
+    let main_path = std.path.join(repo_base, dir_name)
+    Git.worktree_add_orphan_locked(repo_base, main_path, branch)?
+
+    let readme_path = std.path.join(main_path, "README.md")
+    try { std.sys.write_text(readme_path, "")? } catch {
+        err => fail .Io { detail: "${err.kind}: ${err.path}" },
+    }
+    Git.add_and_commit(main_path, "chore: initialize repository")?
+
+    setup_repo(repo_base, options.no_nix)?
+    setup_worktree(repo_base, main_path)?
+
+    path_output(main_path, options.print_path, ["Initialized ${repo_base} (${branch})"])
+}
+
+/// `sap clone <url> [dir] [--no-nix]`
+pub fn cmd_clone(
+    cwd: str,
+    url: str,
+    dir: Option<str>,
+    options: CloneOptions,
+) -> Output needs { std.sys.Fs, Git, Tools } fails { Error } {
+    validate_url(url)?
+    let target_name = match dir {
+        .Some(d) => {
+            if d.is_empty() || d.starts_with("-") {
+                fail .InvalidArgument { detail: "invalid target directory: ${d}" }
+            }
+            d.clone()
+        },
+        .None => repo_dir_from_url(url)?,
+    }
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = if target_name.starts_with("/") {
+        target_name
+    } else {
+        std.path.join(resolved_cwd, target_name)
+    }
+
+    ensure_empty_or_new_dir(repo_base)?
+
+    Git.clone_bare(url, repo_base)?
+    Git.fetch_origin(repo_base)?
+
+    setup_repo(repo_base, options.no_nix)?
+
+    let main_branch = Git.main_branch(repo_base)?
+    let main_dir_name = worktree_dir_name_for_branch(main_branch)?
+    let main_path = std.path.join(repo_base, main_dir_name)
+    Git.worktree_add_locked(repo_base, main_path, main_branch)?
+
+    setup_worktree(repo_base, main_path)?
+    Git.set_upstream(main_path, main_branch)?
+
+    path_output(main_path, options.print_path, ["Cloned into ${repo_base} (${main_branch})"])
+}
+
+/// `sap add <name> [-t <type>] [--branch <branch>] [--from <ref>] [--existing] [--no-hooks]`
+pub fn cmd_add(
+    cwd: str,
+    name: str,
+    options: AddOptions,
+) -> Output needs { std.sys.Fs, Git, Tools } fails { Error } {
+    validate_worktree_name(name)?
+    if options.existing && options.from_ref.is_some() {
+        fail .InvalidArgument { detail: "--existing cannot be combined with --from" }
+    }
+    if options.from_ref is .Some(base_ref) {
+        validate_ref(base_ref)?
+    }
+
+    let branch = resolve_add_branch(name, options.branch_type, options.branch, options.existing)
+    validate_branch_name(branch)?
+
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let worktree_path = std.path.join(repo_base, name)
+
+    Git.worktree_add(resolved_cwd, worktree_path, branch, options.existing, options.from_ref)?
+    setup_worktree(repo_base, worktree_path)?
+
+    if !options.no_hooks {
+        run_repo_hook(repo_base, worktree_path, AFTER_ADD_HOOK)?
+    }
+
+    path_output(worktree_path, options.print_path, [])
+}
+
+/// `sap switch [name] [-p]`
+pub fn cmd_switch(
+    cwd: str,
+    query: Option<str>,
+    print_path: bool,
+) -> Output needs { std.sys.Fs, Git, Picker } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let all = Git.list_worktrees(repo_base)?
+    let candidates = non_bare_worktrees(all.view_of())
+
+    if candidates.is_empty() {
+        fail .NoWorktrees
+    }
+
+    let selected = match query {
+        .Some(q) => {
+            let .Some(wt) = match_worktree(candidates.view_of(), q) else {
+                fail .WorktreeNotFound { query: q.clone() }
+            }
+            wt
+        },
+        .None => {
+            let .Some(wt) = Picker.pick("Switch Worktree", candidates.view_of(), resolved_cwd)? else {
+                fail .Cancelled
+            }
+            wt
+        },
+    }
+
+    path_output(selected.path, print_path, [])
+}
+
+/// `sap list [--json]`
+pub fn cmd_list(cwd: str, as_json: bool) -> Output needs { std.sys.Fs, Git } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let worktrees = Git.list_worktrees(repo_base)?
+
+    if as_json {
+        let encoded = std.json.encode(worktrees)
+        let pretty = try { std.json.format_pretty(encoded)? } catch {
+            std.json.Bad { .. } => encoded,
+        }
+        return Output { stdout: [pretty], notes: [], cd_target: .None }
+    }
+
+    if worktrees.is_empty() {
+        fail .NoWorktrees
+    }
+
+    let lines = format_worktree_table(worktrees.view_of(), resolved_cwd)
+    Output { stdout: lines, notes: [], cd_target: .None }
+}
+
+/// `sap remove [name] [-f] [-D]`
+pub fn cmd_remove(
+    cwd: str,
+    query: Option<str>,
+    options: RemoveOptions,
+) -> Output needs { std.sys.Fs, Git, Picker } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let all = Git.list_worktrees(repo_base)?
+    let candidates = non_bare_worktrees(all.view_of())
+
+    if candidates.is_empty() {
+        fail .NoWorktrees
+    }
+
+    let target = match query {
+        .Some(q) => {
+            let .Some(wt) = match_worktree(candidates.view_of(), q) else {
+                fail .WorktreeNotFound { query: q.clone() }
+            }
+            wt
+        },
+        .None => {
+            let pickable = if options.force {
+                [wt.clone() for wt in candidates if !is_within_path(resolved_cwd, wt.path)]
+            } else {
+                [wt.clone() for wt in candidates if !wt.locked && !is_within_path(resolved_cwd, wt.path)]
+            }
+            if pickable.is_empty() {
+                fail .NoWorktrees
+            }
+            let .Some(wt) = Picker.pick("Remove Worktree", pickable.view_of(), resolved_cwd)? else {
+                fail .Cancelled
+            }
+            wt
+        },
+    }
+
+    if is_within_path(resolved_cwd, target.path) {
+        fail .CurrentWorktree { path: target.path.clone() }
+    }
+
+    if target.locked && !options.force {
+        fail .LockedWorktree { path: target.path.clone() }
+    }
+
+    Git.worktree_remove(repo_base, target.path, options.force)?
+    let notes: Vec<str> = ["Removed ${target.path}"]
+
+    if options.delete_branch {
+        if target.branch is .Some(b) {
+            let del_res: Result<(), Error> = try Git.delete_branch(repo_base, b, true)
+            match del_res {
+                .Ok(_) => notes.push("Deleted branch ${b}"),
+                .Err(err) => notes.push("Warning: could not delete branch ${b}: ${format_error(err)}"),
+            }
+        }
+    }
+
+    Output { stdout: [], notes, cd_target: .None }
+}
+
+/// `sap prune [--dry-run] [--keep-branches] [-f]`
+pub fn cmd_prune(
+    cwd: str,
+    options: PruneOptions,
+) -> Output needs { std.sys.Fs, Git } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let all = Git.list_worktrees(repo_base)?
+    let prunable_wts = [wt.clone() for wt in all if wt.prunable && !wt.locked]
+
+    if prunable_wts.is_empty() {
+        return Output { stdout: [], notes: ["No prunable worktrees"], cd_target: .None }
+    }
+
+    let branches = prunable_branches(prunable_wts.view_of())
+    let notes: Vec<str> = []
+
+    if options.dry_run {
+        for wt in prunable_wts {
+            notes.push("Would prune worktree: ${wt.path}")
+        }
+        if !options.keep_branches {
+            for b in branches {
+                notes.push("Would delete branch: ${b}")
+            }
+        }
+        return Output { stdout: [], notes, cd_target: .None }
+    }
+
+    Git.worktree_prune(repo_base)?
+    notes.push("Pruned ${prunable_wts.len()} worktree(s)")
+
+    if !options.keep_branches {
+        for b in branches {
+            let del_res: Result<(), Error> = try Git.delete_branch(repo_base, b, options.force)
+            match del_res {
+                .Ok(_) => notes.push("Deleted branch ${b}"),
+                .Err(err) => notes.push("Warning: could not delete branch ${b}: ${format_error(err)}"),
+            }
+        }
+    }
+
+    Output { stdout: [], notes, cd_target: .None }
+}
+
+priv fn find_current_worktree(worktrees: [Worktree], cwd: str) -> Option<Worktree> {
+    for wt in worktrees {
+        if !wt.bare && is_within_path(cwd, wt.path) {
+            return .Some(wt.clone())
+        }
+    }
+    .None
+}
+
+/// `sap sync`
+pub fn cmd_sync(cwd: str) -> Output needs { std.sys.Fs, Git } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let all = Git.list_worktrees(repo_base)?
+
+    let .Some(cur_wt) = find_current_worktree(all.view_of(), resolved_cwd) else {
+        fail .InvalidArgument { detail: "sap sync must be run from inside a worktree" }
+    }
+    if cur_wt.branch == .Some("nix") {
+        fail .InvalidArgument { detail: "cannot sync the nix orphan worktree onto the default branch" }
+    }
+
+    Git.fetch_origin(resolved_cwd)?
+    let main_branch = Git.main_branch(repo_base)?
+    let notes: Vec<str> = []
+
+    if find_by_branch(all.view_of(), main_branch) is .Some(main_wt) {
+        if !is_within_path(resolved_cwd, main_wt.path) {
+            if !Git.is_clean(main_wt.path)? {
+                fail .DirtyWorktree { path: main_wt.path.clone() }
+            }
+            Git.merge_ff_only(main_wt.path, "origin/${main_branch}")?
+            notes.push("Fast-forwarded ${main_branch} worktree to origin/${main_branch}")
+        }
+    }
+
+    Git.rebase(resolved_cwd, "origin/${main_branch}")?
+    notes.push("Rebased onto origin/${main_branch}")
+    Output { stdout: [], notes, cd_target: .None }
+}
+
+/// `sap migrate [--no-nix]`
+pub fn cmd_migrate(cwd: str, no_nix: bool) -> Output needs { std.sys.Fs, Git, Tools } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let git_dir = std.path.join(repo_base, ".git")
+    let head_file = std.path.join(git_dir, "HEAD")
+
+    let has_git_head = try { std.sys.Fs.exists(head_file)? } catch {
+        err => fail .Io { detail: "${err.kind}: ${err.path}" },
+    }
+    if !has_git_head {
+        fail .NotWorktreeRoot { path: repo_base }
+    }
+
+    let notes: Vec<str> = []
+
+    if !Git.has_remote_fetch(repo_base) {
+        Git.set_remote_fetch(repo_base)?
+        Git.fetch_origin(repo_base)?
+        notes.push("Fixed missing remote.origin.fetch config")
+    }
+
+    let shared_dir = std.path.join(repo_base, ".shared")
+    try { std.sys.Fs.make_dir_all(shared_dir)? } catch {
+        err => fail .Io { detail: "${err.kind}: ${err.path}" },
+    }
+
+    if write_hook_sample(repo_base)? {
+        notes.push("Created .hooks/after-worktree-add.sh.sample")
+    }
+
+    let nix_dir = std.path.join(repo_base, "nix")
+    let has_nix_dir = try {
+        let st = std.sys.Fs.stat(nix_dir)?
+        st.kind is .Dir
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !no_nix && has_nix_dir && Tools.has_tool("nix") {
+        if Git.has_tracked_file(nix_dir, "HEAD:flake.lock") {
+            Git.checkout_file(nix_dir, "flake.lock")?
+        }
+        Tools.nix_flake_update(nix_dir)?
+        notes.push("Devkit updated")
+    }
+
+    notes.push("Migration complete")
+    Output { stdout: [], notes, cd_target: .None }
+}
+
+/// `sap root [--name]`
+pub fn cmd_root(cwd: str, name_only: bool) -> Output needs { std.sys.Fs, Git } fails { Error } {
+    let resolved_cwd = resolve_cwd(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let out = if name_only {
+        std.path.file_name(repo_base) ?? repo_base
+    } else {
+        repo_base
+    }
+    Output { stdout: [out], notes: [], cd_target: .None }
+}
+
+/// `sap shell-init <shell> [--aliases]`
+pub fn cmd_shell_init(shell: str, aliases: bool) -> Output fails { Error } {
+    let script = render_shell_init(shell, aliases)?
+    Output { stdout: [script], notes: [], cd_target: .None }
+}

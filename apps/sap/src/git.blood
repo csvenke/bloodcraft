@@ -1,0 +1,202 @@
+namespace sap
+
+pub service Git {
+    fn common_dir(cwd: str) -> str fails { Error }
+    fn is_bare_repo(dir: str) -> bool
+    fn list_worktrees(dir: str) -> Vec<Worktree> fails { Error }
+    fn main_branch(dir: str) -> str fails { Error }
+    fn init_bare(dir: str, branch: str) fails { Error }
+    fn clone_bare(url: str, dir: str) fails { Error }
+    fn fetch_origin(dir: str) fails { Error }
+    fn has_remote_fetch(dir: str) -> bool
+    fn set_remote_fetch(dir: str) fails { Error }
+    fn has_tracked_file(dir: str, spec: str) -> bool
+    fn worktree_add_orphan_locked(dir: str, path: str, branch: str) fails { Error }
+    fn worktree_add_locked(dir: str, path: str, branch: str) fails { Error }
+    fn worktree_add(dir: str, path: str, branch: str, existing: bool, from_ref: Option<str>) fails { Error }
+    fn worktree_remove(dir: str, path: str, force: bool) fails { Error }
+    fn worktree_prune(dir: str) fails { Error }
+    fn delete_branch(dir: str, branch: str, force: bool) fails { Error }
+    fn set_upstream(dir: str, branch: str) fails { Error }
+    fn add_and_commit(dir: str, message: str) fails { Error }
+    fn checkout_file(dir: str, file: str) fails { Error }
+    fn is_clean(dir: str) -> bool fails { Error }
+    fn merge_ff_only(dir: str, target: str) fails { Error }
+    fn rebase(dir: str, target: str) fails { Error }
+}
+
+pub fn build_clone_args(url: str) -> Vec<str> {
+    [
+        "clone",
+        "--bare",
+        "--config",
+        "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
+        "--",
+        url.clone(),
+        ".git",
+    ]
+}
+
+pub fn build_orphan_locked_args(path: str, branch: str) -> Vec<str> {
+    ["worktree", "add", "--orphan", "-b", branch.clone(), "--lock", "--", path.clone()]
+}
+
+pub fn build_worktree_locked_args(path: str, branch: str) -> Vec<str> {
+    ["worktree", "add", "--lock", "--", path.clone(), branch.clone()]
+}
+
+pub fn build_worktree_add_args(
+    path: str,
+    branch: str,
+    existing: bool,
+    from_ref: Option<str>,
+) -> Vec<str> {
+    if existing {
+        return ["worktree", "add", "--", path.clone(), branch.clone()]
+    }
+    let args: Vec<str> = ["worktree", "add", "-b", branch.clone(), "--", path.clone()]
+    if from_ref is .Some(base) {
+        args.push(base.clone())
+    }
+    args
+}
+
+pub fn build_worktree_remove_args(path: str, force: bool) -> Vec<str> {
+    let args: Vec<str> = ["worktree", "remove"]
+    if force {
+        args.push("--force")
+        args.push("--force")
+    }
+    args.push("--")
+    args.push(path.clone())
+    args
+}
+
+pub fn build_delete_branch_args(branch: str, force: bool) -> Vec<str> {
+    let flag = if force { "-D" } else { "-d" }
+    ["branch", flag, "--", branch.clone()]
+}
+
+pub fn build_set_upstream_args(branch: str) -> Vec<str> {
+    ["branch", "--set-upstream-to=origin/${branch}", "--", branch.clone()]
+}
+
+pub fn build_ff_only_args(target: str) -> Vec<str> {
+    ["merge", "--ff-only", "--", target.clone()]
+}
+
+pub fn build_rebase_args(target: str) -> Vec<str> {
+    ["rebase", "--", target.clone()]
+}
+
+priv fn git_in(dir: str, move args: Vec<str>) -> CommandSpec {
+    let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
+    CommandSpec { program: "git", args, cwd }
+}
+
+pub layer Git.Live: Git needs { std.sys.Process } {
+    fn common_dir(cwd: str) -> str fails { Error } {
+        try { run_capture(git_in(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))? } catch {
+            Error.CommandFailed { .. } => fail .NotInRepo,
+            err => fail err,
+        }
+    }
+
+    fn is_bare_repo(dir: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["rev-parse", "--is-bare-repository"]))
+        match res {
+            .Ok(out) => out == "true",
+            .Err(_) => false,
+        }
+    }
+
+    fn list_worktrees(dir: str) -> Vec<Worktree> fails { Error } {
+        let raw = run_capture_raw(git_in(dir, ["worktree", "list", "--porcelain"]))?
+        parse_porcelain(raw)
+    }
+
+    fn main_branch(dir: str) -> str fails { Error } {
+        let raw = run_capture(git_in(dir, ["rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"]))?
+        parse_main_branch(raw)?
+    }
+
+    fn init_bare(dir: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["init", "--bare", "-b", branch.clone(), "--", ".git"]))?
+    }
+
+    fn clone_bare(url: str, dir: str) fails { Error } {
+        run_interactive(git_in(dir, build_clone_args(url)))?
+    }
+
+    fn fetch_origin(dir: str) fails { Error } {
+        run_interactive(git_in(dir, ["fetch", "origin"]))?
+    }
+
+    fn has_remote_fetch(dir: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["config", "--get", "remote.origin.fetch"]))
+        res.is_ok()
+    }
+
+    fn set_remote_fetch(dir: str) fails { Error } {
+        let _ = run_capture(git_in(dir, [
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ]))?
+    }
+
+    fn has_tracked_file(dir: str, spec: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["cat-file", "-e", spec.clone()]))
+        res.is_ok()
+    }
+
+    fn worktree_add_orphan_locked(dir: str, path: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_orphan_locked_args(path, branch)))?
+    }
+
+    fn worktree_add_locked(dir: str, path: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_worktree_locked_args(path, branch)))?
+    }
+
+    fn worktree_add(dir: str, path: str, branch: str, existing: bool, from_ref: Option<str>) fails { Error } {
+        run_interactive(git_in(dir, build_worktree_add_args(path, branch, existing, from_ref)))?
+    }
+
+    fn worktree_remove(dir: str, path: str, force: bool) fails { Error } {
+        run_interactive(git_in(dir, build_worktree_remove_args(path, force)))?
+    }
+
+    fn worktree_prune(dir: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["worktree", "prune"]))?
+    }
+
+    fn delete_branch(dir: str, branch: str, force: bool) fails { Error } {
+        let _ = run_capture(git_in(dir, build_delete_branch_args(branch, force)))?
+    }
+
+    fn set_upstream(dir: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_set_upstream_args(branch)))?
+    }
+
+    fn add_and_commit(dir: str, message: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["add", "."]))?
+        let _ = run_capture(git_in(dir, ["commit", "-m", message.clone()]))?
+    }
+
+    fn checkout_file(dir: str, file: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["checkout", "HEAD", "--", file.clone()]))?
+    }
+
+    fn is_clean(dir: str) -> bool fails { Error } {
+        let status = run_capture(git_in(dir, ["status", "--porcelain"]))?
+        status.is_empty()
+    }
+
+    fn merge_ff_only(dir: str, target: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_ff_only_args(target)))?
+    }
+
+    fn rebase(dir: str, target: str) fails { Error } {
+        run_interactive(git_in(dir, build_rebase_args(target)))?
+    }
+}
