@@ -8,6 +8,8 @@ test "parse_makefile_targets extracts rules and skips specials, vars, patterns, 
     let makefile = """
 # Build configuration
 CC := clang
+CXX ::= clang++
+IMMEDIATE :::= value
 FLAGS ?= -O2
 NAME = demo
 

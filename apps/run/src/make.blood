@@ -52,11 +52,14 @@ priv fn find_rule_colon(line: str) -> Option<u64> {
             return .None
         }
         if b == ':' {
-            // Skip variable assignment operators `:=` and `::=`.
+            // Skip variable assignment operators `:=`, `::=`, and `:::=`.
             if i + 1 < bytes.len() && bytes[i + 1] == '=' {
                 return .None
             }
             if i + 2 < bytes.len() && bytes[i + 1] == ':' && bytes[i + 2] == '=' {
+                return .None
+            }
+            if i + 3 < bytes.len() && bytes[i + 1] == ':' && bytes[i + 2] == ':' && bytes[i + 3] == '=' {
                 return .None
             }
             return .Some(i)
