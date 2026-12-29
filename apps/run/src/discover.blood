@@ -1,0 +1,26 @@
+namespace run
+
+pub fn discover_tasks(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
+    let tasks: Vec<Task> = []
+    std.Vec.append_move(mut tasks, discover_node(root))
+    std.Vec.append_move(mut tasks, discover_dotnet(root))
+    std.Vec.append_move(mut tasks, discover_make(root))
+    std.Vec.append_move(mut tasks, discover_just(root))
+    tasks
+}
+
+pub service Discovery {
+    fn discover(root: str) -> Vec<Task> fails { Error }
+}
+
+pub layer Discovery.Live: Discovery needs { std.sys.Fs, ToolCheck } {
+    fn discover(root: str) -> Vec<Task> fails { Error } {
+        let exists = try { std.sys.Fs.exists(root)? } catch {
+            std.sys.IoError { kind, path } => fail .Io { detail: "${kind}: ${path}" },
+        }
+        if !exists {
+            fail .Io { detail: "directory not found: ${root}" }
+        }
+        discover_tasks(root)
+    }
+}

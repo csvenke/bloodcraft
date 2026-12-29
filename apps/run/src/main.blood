@@ -1,0 +1,139 @@
+namespace run
+
+priv const VERSION: str = "0.1.0" // x-release-please-version
+
+@derive(Copy, Eq)
+pub struct Options {
+    pub print_command: bool = false,
+    pub list: bool = false,
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Lines { lines: Vec<str> },
+    Exit { code: u8 },
+}
+
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(short: "v", help: "print version")
+    version: bool,
+    @cli.Command(short: "p", help: "print selected command instead of running it")
+    print_command: bool,
+    @cli.Command(short: "l", help: "list all discovered commands")
+    list: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "directory to search for runnable scripts")
+    dir: Option<str>,
+}
+
+priv fn run_spec() -> cli.Spec {
+    let spec = cli.root("run", "Interactive project script runner for the terminal")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["run [options] [dir]"])
+}
+
+priv fn format_error(err: Error) -> str {
+    match err {
+        .Io { detail } => detail.clone(),
+        .NoTasks => "no runnable scripts found",
+        .Cancelled => "no command selected",
+        .ExecFailed { command, detail } => "${command}: ${detail}",
+    }
+}
+
+pub fn execute(root: str, options: Options) -> Outcome needs {
+    Discovery,
+    Picker,
+    Runner,
+} fails { Error } {
+    let found = Discovery.discover(root)?
+    if found.is_empty() {
+        fail .NoTasks
+    }
+
+    if options.list {
+        return .Lines { lines: [t.shell_command() for t in found] }
+    }
+
+    let .Some(selected) = Picker.pick(found.view_of())? else {
+        fail .Cancelled
+    }
+
+    if options.print_command {
+        return .Lines { lines: [selected.shell_command()] }
+    }
+
+    let code = Runner.exec(selected)?
+    .Exit { code }
+}
+
+priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${s}\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("${e}")
+            1u8
+        },
+    }
+}
+
+priv fn write_lines(lines: [str]) -> u8 needs { std.sys.Stdio } {
+    for line in lines {
+        let rc = write_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+priv fn run_cli(args: [str]) -> u8 needs {
+    std.sys.Stdio,
+    Discovery,
+    Picker,
+    Runner,
+} {
+    let c = try { cli.parse_spec<Cli>(run_spec(), args)? } catch {
+        u => return cli.report(move u),
+    }
+
+    if c.version {
+        return write_line(VERSION)
+    }
+
+    let root = c.dir ?? "."
+    let options = Options {
+        print_command: c.print_command,
+        list: c.list,
+    }
+    let outcome = try { execute(root, options)? } catch {
+        err => {
+            std.sys.Stdio.eprintln(format_error(err))
+            return 1u8
+        },
+    }
+
+    match outcome {
+        .Lines { lines } => write_lines(lines.view_of()),
+        .Exit { code } => code,
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        ToolCheck.Live,
+        Discovery.Live,
+        Picker.Live,
+        Runner.Live,
+    } {
+        let raw_args = std.os.args()
+        run_cli(raw_args.view_of())
+    }
+}

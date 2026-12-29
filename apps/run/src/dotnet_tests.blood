@@ -1,0 +1,83 @@
+namespace run
+
+priv layer OnlyDotnet: ToolCheck {
+    fn has_tool(name: str) -> bool { name == "dotnet" }
+}
+
+test "discover_dotnet finds nested csproj dirs sorted with run then watch" {
+    provide { std.sys.MemFs, OnlyDotnet } {
+        std.sys.Fs.make_dir_all("/repo/src/Web")?
+        std.sys.Fs.make_dir_all("/repo/src/Api")?
+        write_file("/repo/src/Web/Web.csproj", "<Project />")?
+        write_file("/repo/src/Api/Api.csproj", "<Project />")?
+
+        let tasks = discover_dotnet("/repo")
+        assert tasks.len() == 4
+        assert tasks[0].command_line() == "dotnet run --project src/Api"
+        assert tasks[1].command_line() == "dotnet run --project src/Web"
+        assert tasks[2].command_line() == "dotnet watch --project src/Api"
+        assert tasks[3].command_line() == "dotnet watch --project src/Web"
+        assert tasks[0].cwd == "/repo"
+    }
+}
+
+test "discover_dotnet uses dot for single csproj in root dir" {
+    provide { std.sys.MemFs, OnlyDotnet } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/App.csproj", "<Project />")?
+
+        let tasks = discover_dotnet("/repo")
+        assert tasks.len() == 2
+        assert tasks[0].command_line() == "dotnet run --project ."
+        assert tasks[1].command_line() == "dotnet watch --project ."
+    }
+}
+
+test "discover_dotnet disambiguates directories containing multiple csproj files" {
+    provide { std.sys.MemFs, OnlyDotnet } {
+        std.sys.Fs.make_dir_all("/repo/src/Multi")?
+        write_file("/repo/App.csproj", "<Project />")?
+        write_file("/repo/Extra.csproj", "<Project />")?
+        write_file("/repo/src/Multi/Api.csproj", "<Project />")?
+        write_file("/repo/src/Multi/Worker.csproj", "<Project />")?
+
+        let tasks = discover_dotnet("/repo")
+        assert tasks.len() == 8
+        assert tasks[0].command_line() == "dotnet run --project App.csproj"
+        assert tasks[1].command_line() == "dotnet run --project Extra.csproj"
+        assert tasks[2].command_line() == "dotnet run --project src/Multi/Api.csproj"
+        assert tasks[3].command_line() == "dotnet run --project src/Multi/Worker.csproj"
+        assert tasks[4].command_line() == "dotnet watch --project App.csproj"
+        assert tasks[5].command_line() == "dotnet watch --project Extra.csproj"
+        assert tasks[6].command_line() == "dotnet watch --project src/Multi/Api.csproj"
+        assert tasks[7].command_line() == "dotnet watch --project src/Multi/Worker.csproj"
+    }
+}
+
+test "discover_dotnet skips bin, obj, node_modules, and hidden dirs" {
+    provide { std.sys.MemFs, OnlyDotnet } {
+        std.sys.Fs.make_dir_all("/repo/src/App")?
+        std.sys.Fs.make_dir_all("/repo/src/App/bin/Debug")?
+        std.sys.Fs.make_dir_all("/repo/src/App/obj/Release")?
+        std.sys.Fs.make_dir_all("/repo/.hidden/Secret")?
+        std.sys.Fs.make_dir_all("/repo/node_modules/Pkg")?
+        write_file("/repo/src/App/App.csproj", "<Project />")?
+        write_file("/repo/src/App/bin/Debug/Ghost.csproj", "<Project />")?
+        write_file("/repo/src/App/obj/Release/Ghost.csproj", "<Project />")?
+        write_file("/repo/.hidden/Secret/Ghost.csproj", "<Project />")?
+        write_file("/repo/node_modules/Pkg/Ghost.csproj", "<Project />")?
+
+        let tasks = discover_dotnet("/repo")
+        assert tasks.len() == 2
+        assert tasks[0].command_line() == "dotnet run --project src/App"
+        assert tasks[1].command_line() == "dotnet watch --project src/App"
+    }
+}
+
+test "discover_dotnet returns empty when dotnet is unavailable" {
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/App.csproj", "<Project />")?
+        assert discover_dotnet("/repo").is_empty()
+    }
+}

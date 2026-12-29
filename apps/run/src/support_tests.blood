@@ -1,0 +1,32 @@
+namespace run
+
+priv layer AllTools: ToolCheck {
+    fn has_tool(_name: str) -> bool { true }
+}
+
+priv layer NoTools: ToolCheck {
+    fn has_tool(_name: str) -> bool { false }
+}
+
+priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, content)?
+}
+
+priv fn pick_safe_word(mut t: std.Tape, max_len: u64) -> str {
+    let len = t.pick(max_len) + 1
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        let idx = t.pick(38)
+        let ch: u8 = if idx < 26 {
+            (97 + idx).to_u8()
+        } else if idx < 36 {
+            (48 + idx - 26).to_u8()
+        } else if idx == 36 {
+            '-'
+        } else {
+            '_'
+        }
+        b.push_byte(ch)
+    }
+    b.to_str() ?? "a"
+}

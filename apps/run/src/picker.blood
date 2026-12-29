@@ -1,0 +1,40 @@
+namespace run
+
+pub fn runner_icon(kind: RunnerKind) -> str {
+    match kind {
+        .Node => "",
+        .Dotnet => "",
+        .Make => "",
+        .Just => "",
+    }
+}
+
+pub service Picker {
+    fn pick(tasks: [Task]) -> Option<Task> fails { Error }
+}
+
+pub layer Picker.Live: Picker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick(tasks: [Task]) -> Option<Task> fails { Error } {
+        let items = [
+            picker.Item {
+                label: t.label.clone(),
+                detail: t.detail.clone(),
+                icon: runner_icon(t.kind),
+            }
+            for t in tasks
+        ]
+        let chosen = try { picker.run(items.view_of(), picker.Config { title: "Run" })? } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(tasks[idx].clone()),
+            .None => .None,
+        }
+    }
+}

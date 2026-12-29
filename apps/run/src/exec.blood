@@ -1,0 +1,75 @@
+namespace run
+
+priv fn to_sys_command(task: Task) -> std.sys.Command {
+    let cmd = std.sys.command(task.program)
+    let args = [a.clone() for a in task.args]
+    std.Vec.append_move(mut cmd.args, move args)
+    if !task.cwd.is_empty() && task.cwd != "." {
+        std.sys.in_dir(mut cmd, task.cwd)
+    }
+    cmd
+}
+
+pub fn exit_to_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => {
+            if number > 0 && number <= 127 {
+                128u8 + number
+            } else {
+                128u8
+            }
+        },
+        .Unknown => 1u8,
+    }
+}
+
+priv fn open_sigint_guard() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    try { .Some(std.sys.Signals.open([.Int])?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+priv fn close_sigint_guard(move guard: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    if move guard is .Some(w) {
+        let outcome: Result<(), std.sys.IoError> = try std.sys.SignalWatcher.close(move w)
+        match move outcome {
+            .Ok(_) | .Err(_) => (),
+        }
+    }
+}
+
+pub service Runner {
+    fn exec(task: Task) -> u8 fails { Error }
+}
+
+pub layer Runner.Live: Runner needs { std.sys.Process, std.sys.Signals } {
+    fn exec(task: Task) -> u8 fails { Error } {
+        let command = task.command_line()
+        let cmd = to_sys_command(task)
+        let opts = std.sys.SpawnOptions {
+            stdin: .Inherit,
+            stdout: .Inherit,
+            stderr: .Inherit,
+            own_group: false,
+            reset_sigpipe: true,
+        }
+
+        // Hold SIGINT in the parent while waiting so Ctrl-C lets the child shut down cleanly;
+        // `std.sys.WatchedSpawn` restores default SIGINT disposition in the spawned child.
+        let sigint_guard = open_sigint_guard()
+        defer close_sigint_guard(move sigint_guard)
+
+        let status = try {
+            let child = std.sys.spawn_io(cmd, opts)?
+            child.wait()?
+        } catch {
+            std.sys.IoError { kind, path } => fail .ExecFailed {
+                command,
+                detail: "${kind} (${path})",
+            },
+        }
+
+        exit_to_code(status)
+    }
+}

@@ -1,0 +1,130 @@
+namespace run
+
+priv fn strip_cr(line: str) -> str {
+    if line.ends_with("\r") {
+        line[0..(line.len() - 1)].clone()
+    } else {
+        line.clone()
+    }
+}
+
+priv fn is_valid_make_target(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") {
+        return false
+    }
+    let bytes: [u8] = name
+    for b in bytes {
+        if b == '%' || b == '$' || b == '(' || b == ')' || b == '/' || b == '=' || b == ';' || b == '#' || b == '\\' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn split_ws(s: str) -> Vec<str> {
+    let bytes: [u8] = s
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let in_word = false
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == ' ' || b == '\t' {
+            if in_word {
+                out.push(s[start..i].clone())
+                in_word = false
+            }
+        } else if !in_word {
+            start = i
+            in_word = true
+        }
+    }
+    if in_word {
+        out.push(s[start..bytes.len()].clone())
+    }
+    out
+}
+
+priv fn find_rule_colon(line: str) -> Option<u64> {
+    let bytes: [u8] = line
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == '#' || b == '=' {
+            return .None
+        }
+        if b == ':' {
+            // Skip variable assignment operators `:=` and `::=`.
+            if i + 1 < bytes.len() && bytes[i + 1] == '=' {
+                return .None
+            }
+            if i + 2 < bytes.len() && bytes[i + 1] == ':' && bytes[i + 2] == '=' {
+                return .None
+            }
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn parse_makefile_targets(content: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let targets: Vec<str> = []
+
+    for raw_line in content.lines() {
+        let line = strip_cr(raw_line)
+        if line.is_empty() {
+            continue
+        }
+        let first = line.byte(0)
+        if first == ' ' || first == '\t' || first == '#' {
+            continue
+        }
+
+        let .Some(colon_idx) = find_rule_colon(line) else {
+            continue
+        }
+
+        let lhs = line[0..colon_idx].clone()
+        for candidate in split_ws(lhs) {
+            if is_valid_make_target(candidate) && seen.insert(candidate.clone()) {
+                targets.push(candidate.clone())
+            }
+        }
+    }
+
+    targets
+}
+
+priv fn read_first_existing(root: str, names: [str]) -> Option<str> needs { std.sys.Fs } {
+    for name in names {
+        let path = std.path.join(root, name)
+        let res = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        return .Some(res)
+    }
+    .None
+}
+
+pub fn discover_make(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
+    if !ToolCheck.has_tool("make") {
+        return []
+    }
+
+    let .Some(content) = read_first_existing(root, ["GNUmakefile", "makefile", "Makefile"]) else {
+        return []
+    }
+
+    let targets = parse_makefile_targets(content)
+    let tasks: Vec<Task> = Vec.with_capacity(targets.len())
+    for target in targets {
+        tasks.push(Task {
+            kind: .Make,
+            label: "make ${target}",
+            program: "make",
+            args: [target.clone()],
+            cwd: root.clone(),
+        })
+    }
+    tasks
+}

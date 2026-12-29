@@ -1,0 +1,80 @@
+namespace run
+
+priv layer OnlyMake: ToolCheck {
+    fn has_tool(name: str) -> bool { name == "make" }
+}
+
+test "parse_makefile_targets extracts rules and skips specials, vars, patterns, and recipes" {
+    let makefile = """
+# Build configuration
+CC := clang
+FLAGS ?= -O2
+NAME = demo
+
+.PHONY: build test clean
+
+build: deps
+	$(CC) main.c -o app
+
+test lint:
+	echo testing
+
+%.o: %.c
+	$(CC) -c $<
+
+$(OUT): main.c
+	echo var
+
+clean: # remove artifacts
+	rm -rf app
+"""
+    let targets = parse_makefile_targets(makefile)
+    assert targets == ["build", "test", "lint", "clean"]
+}
+
+test "parse_makefile_targets deduplicates targets and handles CRLF" {
+    let makefile = "build:\r\n\techo 1\r\nbuild:\r\n\techo 2\r\ntest:\r\n\techo 3\r\n"
+    assert parse_makefile_targets(makefile) == ["build", "test"]
+}
+
+test "discover_make reads Makefile and builds tasks" {
+    provide { std.sys.MemFs, OnlyMake } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/Makefile", "build:\n\techo build\ntest:\n\techo test\n")?
+
+        let tasks = discover_make("/repo")
+        assert tasks.len() == 2
+        assert tasks[0] == Task {
+            kind: .Make,
+            label: "make build",
+            program: "make",
+            args: ["build"],
+            cwd: "/repo",
+        }
+        assert tasks[1].command_line() == "make test"
+    }
+}
+
+test "discover_make returns empty without make tool or Makefile" {
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/Makefile", "build:\n\techo hi\n")?
+        assert discover_make("/repo").is_empty()
+    }
+}
+
+test "prop: parse_makefile_targets never emits dot targets, duplicates, or pattern rules" (seed: u64, mut t: std.Tape) {
+    let n = t.pick(8)
+    let buf = ".PHONY: all\n%.o: %.c\n"
+    for _ in 0..n {
+        let name = pick_safe_word(mut t, 8)
+        buf.push("${name}:\n\techo ok\n")
+    }
+    let targets = parse_makefile_targets(buf)
+    let seen: Set<str> = Set.new()
+    for target in targets {
+        assert !target.starts_with(".")
+        assert !target.contains("%")
+        assert seen.insert(target.clone())
+    }
+}
