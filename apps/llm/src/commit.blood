@@ -52,11 +52,16 @@ pub fn build_commit_prompt(diff: str, branch: str) -> str {
     diff.clone()
 }
 
+priv const EMPTY_TREE_SHA: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
 priv fn diff_for_commit(amend: bool) -> str needs { Git } fails { Error } {
-    if !amend || !Git.has_parent_commit() {
+    if !amend {
         return Git.staged_diff()?
     }
-    Git.diff_from_revision("HEAD~1")?
+    if Git.has_parent_commit() {
+        return Git.diff_from_revision("HEAD~1")?
+    }
+    Git.diff_from_revision(EMPTY_TREE_SHA)?
 }
 
 pub fn run_commit(amend: bool) needs { Provider, Git } fails { Error } {

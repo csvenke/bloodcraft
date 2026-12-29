@@ -25,6 +25,12 @@ priv layer CaptureSpinnerStdio(buf: std.sync.Shared<std.sync.Mutex<SpinnerStderr
     fn is_tty(_fd: i32) -> bool { false }
 }
 
+priv layer FastTestProvider: Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        "fast reply"
+    }
+}
+
 priv layer SlowTestProvider: Provider needs { std.tasks.Tasks } {
     fn complete(_system: str, _user_msg: str) -> str fails { Error } {
         try { std.tasks.sleep(std.time.millis(1250))? } catch {
@@ -330,6 +336,24 @@ test "Provider.WithSpinner prints dots while waiting and appends newline" {
     assert cap.stderr == "..\n"
 }
 
+test "Provider.WithSpinner omits trailing newline when response finishes before first dot" {
+    let buf = std.sync.Shared.new_mutex(SpinnerStderr {})
+    defer std.sync.Shared.release_mutex(move buf)
+
+    provide {
+        CaptureSpinnerStdio(buf),
+        std.tasks.Tasks.Deterministic,
+        FastTestProvider,
+        Provider.WithSpinner,
+    } {
+        let reply = Provider.complete("", "quick")?
+        assert reply == "fast reply"
+    }
+
+    let cap = std.sync.Shared.with_mutex(buf) { mut c => std.mem.replace(mut c, SpinnerStderr {}) }
+    assert cap.stderr == ""
+}
+
 test "Provider.WithSpinner appends newline and propagates provider failure" {
     let buf = std.sync.Shared.new_mutex(SpinnerStderr {})
     defer std.sync.Shared.release_mutex(move buf)
@@ -374,7 +398,7 @@ test "complete_with_config handles OpenAI null content and Anthropic non-text le
         http.ClientStubCtrl.on_post(
             "/v1/messages",
             200,
-            r#"{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"actual answer"}]}"#,
+            r#"{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"actual "},{"type":"text","text":"answer"}]}"#,
         )
         assert complete_with_config(ant, "", "ping")? == "actual answer"
     }

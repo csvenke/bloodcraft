@@ -16,7 +16,10 @@ pub layer GitHub.Live: GitHub needs { std.sys.Process } {
         let cmd = std.sys.command("gh")
         std.sys.arg(mut cmd, "--version")
         let outcome: Result<std.sys.Output, std.sys.IoError> = try std.sys.Process.run_status(cmd)
-        outcome.is_ok()
+        match outcome {
+            .Ok(out) => out.status is .Code { code: 0 },
+            .Err(_) => false,
+        }
     }
 
     fn pr_exists() -> bool {

@@ -137,7 +137,7 @@ test "run_commit runs staged diff and commits generated message" {
     assert !final.committed_amend
 }
 
-test "run_commit amend uses HEAD~1 when parent exists and falls back otherwise" {
+test "run_commit amend uses HEAD~1 when parent exists and empty tree for root commit" {
     let with_parent = std.sync.Shared.new_mutex(StubCommitGitState {
         rev_diff: "amend diff",
         branch: "master",
@@ -158,7 +158,7 @@ test "run_commit amend uses HEAD~1 when parent exists and falls back otherwise" 
     assert s1.committed_msg == .Some("feat: amended")
 
     let no_parent = std.sync.Shared.new_mutex(StubCommitGitState {
-        staged_diff: "initial diff",
+        rev_diff: "initial diff",
         branch: "master",
         has_parent: false,
     })
@@ -172,7 +172,7 @@ test "run_commit amend uses HEAD~1 when parent exists and falls back otherwise" 
     }
 
     let s2 = std.sync.Shared.with_mutex(no_parent) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
-    assert s2.used_revision == .None
+    assert s2.used_revision == .Some(EMPTY_TREE_SHA)
     assert s2.committed_amend
 }
 
