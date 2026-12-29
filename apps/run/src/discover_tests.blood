@@ -18,9 +18,20 @@ test "discover_tasks aggregates tasks from all available runners" {
     }
 }
 
-test "Discovery.Live fails with Io on missing directory" {
+test "Discovery.Live fails with Io on missing directory or file path and follows dir symlinks" {
     provide { std.sys.MemFs, AllTools, Discovery.Live } {
-        let res = try Discovery.discover("/does/not/exist")
-        assert res is .Err(.Io { .. })
+        let missing = try Discovery.discover("/does/not/exist")
+        assert missing == .Err(.Io { detail: "directory not found: /does/not/exist" })
+
+        std.sys.Fs.make_dir_all("/workspace")?
+        write_file("/workspace/file.txt", "hi")?
+        let not_dir = try Discovery.discover("/workspace/file.txt")
+        assert not_dir == .Err(.Io { detail: "not a directory: /workspace/file.txt" })
+
+        write_file("/workspace/Makefile", "lint:\n\techo lint\n")?
+        std.sys.Fs.symlink("/workspace", "/workspace-link")?
+        let tasks = Discovery.discover("/workspace-link")?
+        assert tasks.len() == 1
+        assert tasks[0].command_line() == "make lint"
     }
 }
