@@ -244,13 +244,14 @@ priv fn complete_anthropic(config: ProviderConfig, system: str, user_msg: str) -
         fail .Api { message: api_err.message }
     }
 
+    let out = ""
     for block in parsed.content {
         if !block.text.is_empty() {
-            return block.text.clone()
+            out.push(block.text)
         }
     }
 
-    ""
+    out
 }
 
 pub fn complete_with_config(config: ProviderConfig, system: str, user_msg: str) -> str needs { http.Client } fails { Error } {
@@ -274,32 +275,45 @@ priv fn call_provider_result(system: str, user_msg: str) -> Result<str, Error> n
     try Provider.complete(system, user_msg)
 }
 
-priv fn spin_until_cancelled() -> Result<str, Error> needs { std.sys.Stdio, std.tasks.Tasks } {
+@derive(Copy)
+priv struct SpinnerState {
+    printed: bool = false,
+}
+
+priv fn spin_until_cancelled(
+    state: std.sync.Shared<std.sync.Mutex<SpinnerState>>,
+) -> Result<str, Error> needs { std.sys.Stdio, std.tasks.Tasks } {
     loop {
         try { std.tasks.sleep(std.time.millis(SPINNER_INTERVAL_MS))? } catch {
             std.tasks.Cancelled {} => break,
         }
         let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(".")
-        match move outcome {
-            .Ok(_) | .Err(_) => (),
+        if outcome.is_ok() {
+            std.sync.Shared.with_mutex(state) { mut s => s.printed = true }
         }
     }
     Result.Err(Error.Network { detail: "cancelled" })
 }
 
 /// Runs `Provider.complete` while printing progress dots to stderr every 500ms,
-/// then appends a trailing newline once complete.
+/// then appends a trailing newline once complete if any dots were printed.
 pub fn complete_with_spinner(system: str, user_msg: str) -> str needs {
     Provider,
     std.sys.Stdio,
     std.tasks.Tasks,
 } fails { Error } {
+    let spinner_state = std.sync.Shared.new_mutex(SpinnerState {})
+    defer std.sync.Shared.release_mutex(move spinner_state)
+
     let result: Result<str, Error> = race {
         { call_provider_result(system, user_msg) },
-        { spin_until_cancelled() },
+        { spin_until_cancelled(spinner_state) },
     }
 
-    std.sys.Stdio.eprintln("")
+    let printed = std.sync.Shared.with_mutex(spinner_state) { s => s.printed }
+    if printed {
+        std.sys.Stdio.eprintln("")
+    }
     match move result {
         .Ok(text) => text,
         .Err(err) => fail err,

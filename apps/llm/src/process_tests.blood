@@ -152,6 +152,17 @@ test "GitHub.Live formats --title= and --body= safely and checks gh availability
         assert args == ["pr", "create", "--title=-leading-dash", "--body=-body"]
     }
 
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.next_output = std.sys.Output {
+            status: .Code { code: 127 },
+            stdout: "",
+            stderr: "gh: not found",
+        }
+    }
+    provide { FakeProcess(state), GitHub.Live } {
+        assert !GitHub.has_gh_cli()
+    }
+
     std.sync.Shared.with_mutex(state) { mut s => s.fail_io = true }
     provide { FakeProcess(state), GitHub.Live } {
         assert !GitHub.has_gh_cli()

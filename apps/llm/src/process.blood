@@ -73,17 +73,9 @@ pub fn run_interactive(move spec: CommandSpec) needs { std.sys.Process } fails {
 
     match status {
         .Code { code: 0 } => (),
-        .Code { code } => fail .CommandFailed {
+        other => fail .CommandFailed {
             command: label,
-            detail: "exited with status ${code}",
-        },
-        .Signal { number } => fail .CommandFailed {
-            command: label,
-            detail: "terminated by signal ${number}",
-        },
-        .Unknown => fail .CommandFailed {
-            command: label,
-            detail: "unknown exit status",
+            detail: format_exit_detail(other),
         },
     }
 }
