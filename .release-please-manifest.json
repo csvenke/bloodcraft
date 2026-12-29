@@ -1,6 +1,6 @@
 {
   "apps/dev": "0.1.1",
   "apps/llm": "0.1.1",
-  "apps/run": "0.1.1",
+  "apps/run": "0.1.2",
   "apps/sap": "0.1.2"
 }
