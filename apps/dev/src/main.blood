@@ -44,7 +44,7 @@ priv fn format_error(err: Error) -> str {
     match err {
         .Io { detail } => detail.clone(),
         .NoProjects => "no projects found",
-        .Cancelled => "no project found",
+        .Cancelled => "no project selected",
         .Term { err: .NoEditor } => "$$VISUAL or $$EDITOR is not set",
         .Term { err: .CommandFailed { program, detail } } => "${program}: ${detail}",
     }
