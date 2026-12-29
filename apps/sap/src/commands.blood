@@ -369,18 +369,18 @@ priv fn find_current_worktree(worktrees: [Worktree], cwd: str) -> Option<Worktre
 /// `sap sync`
 pub fn cmd_sync(cwd: str) -> Output needs { std.sys.Fs, Git } fails { Error } {
     let resolved_cwd = resolve_cwd(cwd)
-    let repo_base = resolve_repo_base(resolved_cwd)?
-    let all = Git.list_worktrees(repo_base)?
+    let _ = Git.common_dir(resolved_cwd)?
+    let all = Git.list_worktrees(resolved_cwd)?
 
     let .Some(cur_wt) = find_current_worktree(all.view_of(), resolved_cwd) else {
         fail .InvalidArgument { detail: "sap sync must be run from inside a worktree" }
     }
-    if cur_wt.branch == .Some("nix") {
+    if cur_wt.locked && cur_wt.branch == .Some("nix") {
         fail .InvalidArgument { detail: "cannot sync the nix orphan worktree onto the default branch" }
     }
 
     Git.fetch_origin(resolved_cwd)?
-    let main_branch = Git.main_branch(repo_base)?
+    let main_branch = Git.main_branch(resolved_cwd)?
     let notes: Vec<str> = []
 
     if find_by_branch(all.view_of(), main_branch) is .Some(main_wt) {
