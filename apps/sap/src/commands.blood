@@ -64,25 +64,16 @@ priv fn resolve_cwd(cwd: str) -> str needs { std.sys.Fs } {
     }
 }
 
-priv fn is_within_path(dir: str, root: str) -> bool {
-    !dir.is_empty() && (dir == root || dir.starts_with("${root}/"))
-}
-
 priv fn ensure_empty_or_new_dir(path: str) needs { std.sys.Fs } fails { Error } {
-    let exists = try { std.sys.Fs.exists(path)? } catch {
-        err => fail .Io { detail: "${err.kind}: ${err.path}" },
-    }
-    if exists {
+    if fs_exists(path)? {
         let entries = try { std.sys.Fs.list(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+            err => fail map_io(err),
         }
         if !entries.is_empty() {
             fail .DirectoryNotEmpty { path: path.clone() }
         }
     }
-    try { std.sys.Fs.make_dir_all(path)? } catch {
-        err => fail .Io { detail: "${err.kind}: ${err.path}" },
-    }
+    fs_mkdir_all(path)?
 }
 
 /// `sap init <name> [-b <branch>] [--no-nix]`
@@ -111,9 +102,7 @@ pub fn cmd_init(
     Git.worktree_add_orphan_locked(repo_base, main_path, branch)?
 
     let readme_path = std.path.join(main_path, "README.md")
-    try { std.sys.write_text(readme_path, "")? } catch {
-        err => fail .Io { detail: "${err.kind}: ${err.path}" },
-    }
+    fs_write_text(readme_path, "")?
     Git.add_and_commit(main_path, "chore: initialize repository")?
 
     setup_repo(repo_base, options.no_nix)?
@@ -185,6 +174,7 @@ pub fn cmd_add(
     let repo_base = resolve_repo_base(resolved_cwd)?
     let worktree_path = std.path.join(repo_base, name)
 
+    // Run in `resolved_cwd` so `git worktree add -b` without `--from` branches from the current worktree's HEAD.
     Git.worktree_add(resolved_cwd, worktree_path, branch, options.existing, options.from_ref)?
     setup_worktree(repo_base, worktree_path)?
 
@@ -405,10 +395,7 @@ pub fn cmd_migrate(cwd: str, no_nix: bool) -> Output needs { std.sys.Fs, Git, To
     let git_dir = std.path.join(repo_base, ".git")
     let head_file = std.path.join(git_dir, "HEAD")
 
-    let has_git_head = try { std.sys.Fs.exists(head_file)? } catch {
-        err => fail .Io { detail: "${err.kind}: ${err.path}" },
-    }
-    if !has_git_head {
+    if !fs_exists(head_file)? {
         fail .NotWorktreeRoot { path: repo_base }
     }
 
@@ -421,22 +408,14 @@ pub fn cmd_migrate(cwd: str, no_nix: bool) -> Output needs { std.sys.Fs, Git, To
     }
 
     let shared_dir = std.path.join(repo_base, ".shared")
-    try { std.sys.Fs.make_dir_all(shared_dir)? } catch {
-        err => fail .Io { detail: "${err.kind}: ${err.path}" },
-    }
+    fs_mkdir_all(shared_dir)?
 
     if write_hook_sample(repo_base)? {
         notes.push("Created .hooks/after-worktree-add.sh.sample")
     }
 
     let nix_dir = std.path.join(repo_base, "nix")
-    let has_nix_dir = try {
-        let st = std.sys.Fs.stat(nix_dir)?
-        st.kind is .Dir
-    } catch {
-        std.sys.IoError { .. } => false,
-    }
-    if !no_nix && has_nix_dir && Tools.has_tool("nix") {
+    if !no_nix && fs_is_dir(nix_dir) && Tools.has_tool("nix") {
         if Git.has_tracked_file(nix_dir, "HEAD:flake.lock") {
             Git.checkout_file(nix_dir, "flake.lock")?
         }

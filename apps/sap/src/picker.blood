@@ -16,9 +16,7 @@ pub fn worktree_icon(wt: Worktree) -> str {
 
 pub fn worktree_picker_detail(wt: Worktree, current_dir: str) -> str {
     let parts: Vec<str> = [worktree_ref_label(wt)]
-    let is_cur = !wt.bare
-        && !current_dir.is_empty()
-        && (current_dir == wt.path || current_dir.starts_with("${wt.path}/"))
+    let is_cur = !wt.bare && is_within_path(current_dir, wt.path)
     if is_cur {
         parts.push("current")
     }

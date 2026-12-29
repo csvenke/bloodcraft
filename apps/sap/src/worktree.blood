@@ -331,6 +331,10 @@ pub fn match_worktree(worktrees: [Worktree], query: str) -> Option<Worktree> {
     .None
 }
 
+priv fn is_within_path(dir: str, root: str) -> bool {
+    !dir.is_empty() && (dir == root || dir.starts_with("${root}/"))
+}
+
 priv fn pad_right(s: str, target_chars: u64) -> str {
     let cur = std.text.char_count(s)
     if cur >= target_chars {
@@ -358,9 +362,7 @@ pub fn format_worktree_table(worktrees: [Worktree], current_dir: str) -> Vec<str
         let ref_lbl = worktree_ref_label(wt)
         let fl = worktree_flags(wt)
         let fl_str = if fl.is_empty() { "" } else { "[${std.text.join(fl, ", ")}]" }
-        let is_cur = !wt.bare
-            && !current_dir.is_empty()
-            && (current_dir == wt.path || current_dir.starts_with("${wt.path}/"))
+        let is_cur = !wt.bare && is_within_path(current_dir, wt.path)
         let marker = if is_cur { "*" } else { " " }
 
         max_name = std.num.max(max_name, std.text.char_count(name))
