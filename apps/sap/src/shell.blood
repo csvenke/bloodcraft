@@ -1,0 +1,48 @@
+namespace sap
+
+/// Generates shell integration code for the requested shell.
+pub fn render_shell_init(shell: str, aliases: bool) -> str fails { Error } {
+    if shell != "bash" {
+        fail .UnsupportedShell { shell: shell.clone() }
+    }
+
+    let script = """
+# sap shell integration (bash)
+sap() {
+  case "$${1:-}" in
+    init|clone|add|switch|sw)
+      local _sap_tmp _sap_target _sap_rc
+      _sap_tmp="$$(mktemp)" || return 1
+      trap 'rm -f -- "$$_sap_tmp"' RETURN
+      SAP_CD_FILE="$$_sap_tmp" command sap "$$@"
+      _sap_rc=$$?
+      _sap_target="$$(cat -- "$$_sap_tmp" 2>/dev/null)"
+      rm -f -- "$$_sap_tmp"
+      if [ "$$_sap_rc" -eq 0 ] && [ -n "$$_sap_target" ] && [ -d "$$_sap_target" ]; then
+        cd -- "$$_sap_target" || return 1
+      fi
+      return "$$_sap_rc"
+      ;;
+    *)
+      command sap "$$@"
+      ;;
+  esac
+}
+"""
+
+    if aliases {
+        script.push("\n\n")
+        script.push("""
+alias gwi='sap init'
+alias gwc='sap clone'
+alias gwa='sap add'
+alias gws='sap switch'
+alias gwr='sap remove'
+alias gwp='sap prune'
+alias gwm='sap migrate'
+alias gsm='sap sync'
+""")
+    }
+
+    script
+}

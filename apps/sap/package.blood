@@ -1,0 +1,12 @@
+/// `sap`: git worktree manager for the terminal, written in Blood.
+Package {
+    name: "sap"
+    version: "0.1.0" // x-release-please-version
+    src: "src"
+    entry: "sap.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "picker", caps: [.Env], allow_ffi: true }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

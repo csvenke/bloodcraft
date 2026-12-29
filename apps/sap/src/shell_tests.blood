@@ -1,0 +1,28 @@
+namespace sap
+
+test "render_shell_init bash wraps cd commands" {
+    let script = render_shell_init("bash", false)?
+    assert script.contains("sap()")
+    assert script.contains("init|clone|add|switch|sw")
+    assert script.contains("SAP_CD_FILE")
+    assert script.contains("trap 'rm -f -- \"$$_sap_tmp\"' RETURN")
+    assert script.contains("cd -- \"$$_sap_target\"")
+    assert !script.contains("alias gwa=")
+}
+
+test "render_shell_init bash includes aliases when requested" {
+    let script = render_shell_init("bash", true)?
+    assert script.contains("}\n\nalias gwi='sap init'")
+    assert script.contains("alias gwc='sap clone'")
+    assert script.contains("alias gwa='sap add'")
+    assert script.contains("alias gws='sap switch'")
+    assert script.contains("alias gwr='sap remove'")
+    assert script.contains("alias gwp='sap prune'")
+    assert script.contains("alias gwm='sap migrate'")
+    assert script.contains("alias gsm='sap sync'")
+}
+
+test "render_shell_init rejects unknown shell" {
+    let res: Result<str, Error> = try render_shell_init("tcsh", false)
+    assert res is .Err(.UnsupportedShell { .. })
+}

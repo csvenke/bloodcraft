@@ -1,0 +1,295 @@
+namespace sap
+
+test "parse_porcelain handles bare, branch, locked, prunable, and detached" {
+    let raw = """
+        worktree /repos/app.git/.git
+        bare
+
+        worktree /repos/app.git/main
+        HEAD 1111111222222233333334444444555555566666
+        branch refs/heads/main
+        locked
+
+        worktree /repos/app.git/feat-x
+        HEAD aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee
+        branch refs/heads/feature/feat-x
+        prunable gitdir file points to non-existent location
+
+        worktree /repos/app.git/hotfix
+        HEAD 9999999888888877777776666666555555544444
+        detached
+        locked keep around
+        """
+
+    let parsed = parse_porcelain(raw)
+    assert parsed.len() == 4
+
+    assert parsed[0].path == "/repos/app.git/.git"
+    assert parsed[0].bare
+    assert parsed[0].branch == .None
+
+    assert parsed[1].path == "/repos/app.git/main"
+    assert parsed[1].branch == .Some("main")
+    assert parsed[1].locked
+    assert !parsed[1].prunable
+
+    assert parsed[2].branch == .Some("feature/feat-x")
+    assert parsed[2].prunable
+    assert parsed[2].prunable_reason == .Some("gitdir file points to non-existent location")
+
+    assert parsed[3].detached
+    assert parsed[3].locked
+    assert parsed[3].lock_reason == .Some("keep around")
+}
+
+test "parse_porcelain handles spaces in paths" {
+    let raw = "worktree /tmp/my repos/app.git/my feature\nHEAD 1234567\nbranch refs/heads/feature/my-feature\n"
+    let parsed = parse_porcelain(raw)
+    assert parsed.len() == 1
+    assert parsed[0].path == "/tmp/my repos/app.git/my feature"
+    assert worktree_name(parsed[0]) == "my feature"
+}
+
+test "validate_worktree_name rejects traversal, options, and reserved names" {
+    assert (try validate_worktree_name("login")).is_ok()
+    assert (try validate_worktree_name("feat-123")).is_ok()
+    assert (try validate_worktree_name("")).is_err()
+    assert (try validate_worktree_name("-flag")).is_err()
+    assert (try validate_worktree_name("../../escape")).is_err()
+    assert (try validate_worktree_name("/tmp/evil")).is_err()
+    assert (try validate_worktree_name(".")).is_err()
+    assert (try validate_worktree_name("..")).is_err()
+    assert (try validate_worktree_name(".git")).is_err()
+    assert (try validate_worktree_name(".shared")).is_err()
+    assert (try validate_worktree_name(".hooks")).is_err()
+}
+
+test "validate_branch_name, validate_url, and worktree_dir_name_for_branch" {
+    assert (try validate_branch_name("feature/login")).is_ok()
+    assert (try validate_branch_name("-bad")).is_err()
+    assert (try validate_branch_name("a..b")).is_err()
+    assert (try validate_branch_name("has space")).is_err()
+    assert (try validate_url("--upload-pack=evil")).is_err()
+    assert (try validate_ref("--exec=evil")).is_err()
+    assert worktree_dir_name_for_branch("main")? == "main"
+    assert worktree_dir_name_for_branch("release/v1")? == "release-v1"
+}
+
+test "picker helpers format icons and detail badges" {
+    let locked_wt = Worktree {
+        path: "/r/main",
+        head: "12345678",
+        branch: .Some("main"),
+        bare: false,
+        detached: false,
+        locked: true,
+        lock_reason: .None,
+        prunable: false,
+        prunable_reason: .None,
+    }
+    assert worktree_icon(locked_wt) == ""
+    assert worktree_picker_detail(locked_wt, "/r/main/src") == "main · current · locked"
+}
+
+test "repo_dir_from_url handles https, ssh, and trailing slashes" {
+    assert repo_dir_from_url("https://github.com/csvenke/bloodworks.git")? == "bloodworks.git"
+    assert repo_dir_from_url("git@github.com:csvenke/bloodworks.git/")? == "bloodworks.git"
+    assert repo_dir_from_url("git@github.com:bloodworks.git")? == "bloodworks.git"
+    assert repo_dir_from_url("https://github.com/csvenke/bloodworks")? == "bloodworks"
+
+    let bad: Result<str, Error> = try repo_dir_from_url("   ///  ")
+    assert bad.is_err()
+}
+
+test "parse_main_branch strips origin prefix" {
+    assert parse_main_branch("origin/main\n")? == "main"
+    assert parse_main_branch("refs/remotes/origin/master")? == "master"
+    assert parse_main_branch("origin/release/v1")? == "release/v1"
+
+    let bad: Result<str, Error> = try parse_main_branch("origin/HEAD")
+    assert bad.is_err()
+}
+
+test "resolve_add_branch precedence" {
+    assert resolve_add_branch("login", "feature", .None, false) == "feature/login"
+    assert resolve_add_branch("login", "fix", .None, false) == "fix/login"
+    assert resolve_add_branch("login", "feature", .Some("custom/branch"), false) == "custom/branch"
+    assert resolve_add_branch("login", "feature", .None, true) == "login"
+    assert resolve_add_branch("login", "", .None, false) == "login"
+}
+
+test "prunable_branches deduplicates and ignores non-prunable" {
+    let wts = [
+        Worktree {
+            path: "/r/a",
+            head: "1",
+            branch: .Some("feature/a"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: true,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/b",
+            head: "2",
+            branch: .Some("feature/b"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/a2",
+            head: "1",
+            branch: .Some("feature/a"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: true,
+            prunable_reason: .None,
+        },
+    ]
+    let branches = prunable_branches(wts)
+    assert branches.len() == 1
+    assert branches[0] == "feature/a"
+}
+
+test "match_worktree prefers dir name, then branch, then path" {
+    let wts = [
+        Worktree {
+            path: "/repos/app/.git",
+            head: "",
+            branch: .None,
+            bare: true,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/login",
+            head: "abc",
+            branch: .Some("feature/login"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+    ]
+
+    assert match_worktree(wts, "login").is_some()
+    assert match_worktree(wts, "feature/login").is_some()
+    assert match_worktree(wts, "/repos/app/login").is_some()
+    assert match_worktree(wts, ".git").is_none()
+}
+
+test "format_worktree_table marks current and flags" {
+    let wts = [
+        Worktree {
+            path: "/repos/app",
+            head: "",
+            branch: .None,
+            bare: true,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/main",
+            head: "1234567890",
+            branch: .Some("main"),
+            bare: false,
+            detached: false,
+            locked: true,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/feat",
+            head: "abcdef1234",
+            branch: .Some("feature/feat"),
+            bare: false,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+    ]
+    let lines = format_worktree_table(wts, "/repos/app/feat/subdir")
+    assert lines.len() == 3
+    assert lines[0].starts_with("  app")
+    assert lines[1].starts_with("  main")
+    assert lines[1].contains("[locked]")
+    assert lines[2].starts_with("* feat")
+}
+
+priv fn gen_token(mut tape: std.Tape) -> str {
+    let alpha = ["a", "b", "c", "1", "2", "-", "_"]
+    let len = 1 + tape.pick(10)
+    let out = ""
+    for _ in 0..len {
+        let idx = tape.pick(alpha.len())
+        out.push(alpha[idx])
+    }
+    out
+}
+
+test "prop: parse_porcelain roundtrips generated blocks" (_seed: u64, mut tape: std.Tape) {
+    let count = tape.pick(9)
+    let raw = ""
+    let expected_paths: Vec<str> = []
+    let expected_prunable: u64 = 0
+
+    for _ in 0..count {
+        let name = gen_token(mut tape)
+        let path = "/repos/test/${name}"
+        let head = "abcdef1234567890"
+        let is_bare = tape.pick(2) == 1
+        let is_locked = tape.pick(2) == 1
+        let is_prunable = !is_bare && tape.pick(2) == 1
+
+        raw.push("worktree ${path}\n")
+        if is_bare {
+            raw.push("bare\n")
+        } else {
+            raw.push("HEAD ${head}\n")
+            if tape.pick(2) == 1 {
+                raw.push("branch refs/heads/feature/${name}\n")
+            } else {
+                raw.push("detached\n")
+            }
+        }
+        if is_locked {
+            raw.push("locked\n")
+        }
+        if is_prunable {
+            raw.push("prunable missing\n")
+            expected_prunable += 1
+        }
+        raw.push("\n")
+        expected_paths.push(move path)
+    }
+
+    let parsed = parse_porcelain(raw)
+    assert parsed.len() == expected_paths.len()
+    let actual_prunable: u64 = 0
+    for i in 0..parsed.len() {
+        assert parsed[i].path == expected_paths[i]
+        if parsed[i].prunable {
+            actual_prunable += 1
+        }
+    }
+    assert actual_prunable == expected_prunable
+}
