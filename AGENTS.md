@@ -69,8 +69,8 @@ Releases are automated per-app via `release-please` (`.github/workflows/release.
   - Commit changes to different `apps/<name>/` directories separately so each app gets its own accurate changelog entry.
 - **Only `apps/*` are versioned:** `pkg/*` libraries are internal and ship statically inside whichever apps release next.
 - **Merge strategy for multi-app PRs:** use **Rebase and merge** (or a merge commit) rather than squashing across `pkg/*` and multiple `apps/*` so `release-please` attributes each commit to the right app.
-- `release-please` opens one Release PR per changed app, updating `apps/<name>/CHANGELOG.md`, `package.blood`, and any `// x-release-please-version`-annotated source files.
-- Merging a Release PR creates tag `<app>/v<version>`, creates the GitHub Release, and triggers the `publish` job to build and upload the Linux release tarball + `.sha256`.
+- `release-please` opens a single combined Release PR for all changed apps, updating each app's `CHANGELOG.md`, `package.blood`, and any `// x-release-please-version`-annotated source files.
+- Merging the Release PR creates per-app `<app>/v<version>` tags and GitHub Releases, and triggers the `publish` matrix job to build and upload each app's Linux release tarball + `.sha256`.
 
 ## Upgrading Blood
 
