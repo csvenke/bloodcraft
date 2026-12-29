@@ -1,0 +1,31 @@
+namespace dev
+
+pub service Picker {
+    fn pick(projects: [Project], icons: Icons) -> Option<Project> fails { Error }
+}
+
+pub layer Picker.Live: Picker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick(projects: [Project], icons: Icons) -> Option<Project> fails { Error } {
+        let items = [
+            picker.Item {
+                label: p.name.clone(),
+                detail: p.path.clone(),
+                icon: icons.dir.clone(),
+            }
+            for p in projects
+        ]
+        let chosen = try { picker.run(items.view_of(), picker.Config { title: "Projects" })? } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(projects[idx].clone()),
+            .None => .None,
+        }
+    }
+}

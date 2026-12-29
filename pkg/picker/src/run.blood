@@ -1,4 +1,9 @@
-namespace dev
+namespace picker
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+}
 
 priv fn open_tty_host(cfg: tui.RunConfig) -> (terminal.Host, Option<std.os.Fd>) needs {
     terminal.HostSys,
@@ -16,7 +21,7 @@ priv fn open_tty_host(cfg: tui.RunConfig) -> (terminal.Host, Option<std.os.Fd>) 
         return (terminal.Host.open_options(opts), .None)
     }
 
-    // Open /dev/tty on POSIX so stdout stays untouched for `dev -p` (`cd "$(dev -p)"`).
+    // Open /dev/tty on POSIX so stdout stays untouched for commands like `dev -p` or `run -p`.
     let tty_fd = try { std.os.open("/dev/tty", std.os.O_RDWR, 0)? } catch {
         std.os.Errno { .. } => return (terminal.host_open_fds(0, 2, opts), .None),
     }
@@ -33,12 +38,12 @@ priv fn close_tty_fd(move maybe_fd: Option<std.os.Fd>) needs { std.os.Libc } {
     }
 }
 
-priv fn drive_picker_loop(
-    mut rt: tui.Runtime<PickerMsg>,
+priv fn drive_loop(
+    mut rt: tui.Runtime<Msg>,
     mut h: terminal.Host,
     wake: terminal.WakeChannel,
-    move initial_state: PickerState,
-) -> (Option<Project>, bool) needs {
+    move initial_state: State,
+) -> (Option<u64>, bool) needs {
     terminal.HostSys,
     terminal.TermWakeCtlSys,
     std.os.Libc,
@@ -54,7 +59,7 @@ priv fn drive_picker_loop(
         }
 
         if rt.is_dirty() {
-            let _ = rt.render(h.now()) { mut v => draw_picker(state, mut v) }
+            let _ = rt.render(h.now()) { mut v => draw(state, mut v) }
             if !rt.flush(mut h) {
                 return (.None, true)
             }
@@ -72,7 +77,7 @@ priv fn drive_picker_loop(
 
         for ev in events {
             let _ = rt.route_event(ev)
-            let (next_state, act) = handle_picker_key(move state, ev)
+            let (next_state, act) = handle_key(move state, ev)
             state = move next_state
             match act {
                 .Quit => return (move state.selected, false),
@@ -85,10 +90,7 @@ priv fn drive_picker_loop(
     (move state.selected, false)
 }
 
-pub fn run_picker(
-    projects: [Project],
-    icons: Icons,
-) -> Option<Project> needs {
+pub fn run(items: [Item], config: Config) -> Option<u64> needs {
     terminal.HostSys,
     terminal.TermWakeCtlSys,
     std.os.Libc,
@@ -100,7 +102,7 @@ pub fn run_picker(
         mouse: false,
         title: "",
     }
-    let rt = tui.Runtime.new<PickerMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), cfg)
+    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), cfg)
     // Leave surface colors at Color.default() so the terminal's own (or transparent) background shows through.
     rt.set_theme(tui.Theme {})
 
@@ -123,26 +125,10 @@ pub fn run_picker(
         rt.note_host_size(ws)
     }
 
-    let (selected, failed) = drive_picker_loop(mut rt, mut h, wake, picker_state(projects, icons))
+    let (selected, failed) = drive_loop(mut rt, mut h, wake, init_state(items, config))
     let close_rc = terminal.Host.close(move h)
     if failed || close_rc != 0 {
         fail .Io { detail: "tui: terminal i/o failed" }
     }
     selected
-}
-
-pub service Picker {
-    fn pick(projects: [Project], icons: Icons) -> Option<Project> fails { Error }
-}
-
-pub layer Picker.Live: Picker needs {
-    terminal.HostSys,
-    terminal.TermWakeCtlSys,
-    std.os.Libc,
-    std.os.ExitCleanup,
-    std.sys.Env,
-} {
-    fn pick(projects: [Project], icons: Icons) -> Option<Project> fails { Error } {
-        run_picker(projects, icons)?
-    }
 }
