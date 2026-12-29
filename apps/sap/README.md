@@ -2,6 +2,12 @@
 
 Git worktree manager for the terminal, written in [Blood](https://github.com/anomalyco/blood).
 
+## Install
+
+```bash
+nix profile add github:csvenke/bloodworks#sap
+```
+
 ## Repository layout
 
 `sap` manages bare-repository worktree containers:
@@ -30,13 +36,13 @@ eval "$(sap shell-init bash --aliases)"
 
 | Command | Description |
 | --- | --- |
-| `sap init <name> [-b BRANCH] [--no-nix]` | Initialize a new bare worktree repository (default branch: `master`) |
-| `sap clone <url> [dir] [--no-nix]` | Clone a repository as a bare worktree container |
-| `sap add <name> [-t TYPE] [-b BRANCH] [--from REF] [-e] [--no-hooks]` | Create a new worktree, copy `.shared/`, run `direnv allow` and hooks |
-| `sap switch [name]` (`sw`) | Switch worktree (interactive TUI picker when omitted) |
+| `sap init <name> [-b BRANCH] [--no-nix] [-p]` | Initialize a new bare worktree repository (default branch: `master`) |
+| `sap clone <url> [dir] [--no-nix] [-p]` | Clone a repository as a bare worktree container |
+| `sap add <name> [-t TYPE] [-b BRANCH] [--from REF] [-e] [--no-hooks] [-p]` | Create a new worktree, copy `.shared/`, run `direnv allow` and hooks |
+| `sap switch [name] [-p]` (`sw`) | Switch worktree (interactive TUI picker when omitted) |
 | `sap list [--json]` (`ls`) | List worktrees in the current repository |
 | `sap remove [name] [-f] [-D]` (`rm`) | Remove a worktree (interactive TUI picker when omitted) |
-| `sap prune [--dry-run] [--keep-branches]` | Prune stale worktrees and delete their branches |
+| `sap prune [--dry-run] [--keep-branches] [-f]` | Prune stale worktrees and delete their branches |
 | `sap sync` | Fetch `origin`, fast-forward main worktree (if present), and rebase current branch (works in any Git repo) |
 | `sap migrate [--no-nix]` | Repair and upgrade an existing worktree repository layout |
 | `sap root [--name]` | Print the worktree repository root path (or basename) |
