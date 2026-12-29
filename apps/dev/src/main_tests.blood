@@ -95,7 +95,7 @@ test "cli parses short and long flags with positional paths" {
 
 test "format_error produces expected user messages" {
     assert format_error(.NoProjects) == "no projects found"
-    assert format_error(.Cancelled) == "no project found"
+    assert format_error(.Cancelled) == "no project selected"
     assert format_error(.Term { err: .NoEditor }) == "$$VISUAL or $$EDITOR is not set"
     assert format_error(.Term { err: .CommandFailed { program: "nvim", detail: "exited with status 1" } }) == "nvim: exited with status 1"
     assert format_error(.Io { detail: "missing" }) == "missing"
