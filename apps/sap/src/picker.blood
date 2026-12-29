@@ -48,7 +48,9 @@ pub layer Picker.Live: Picker needs {
             }
             for wt in worktrees
         ]
-        let chosen = try { picker.run(items.view_of(), picker.Config { title: title.clone() })? } catch {
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: title.clone(), compact: true })?
+        } catch {
             picker.Error.Io { detail } => fail .Io { detail },
         }
         match chosen {
