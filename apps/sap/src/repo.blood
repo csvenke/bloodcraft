@@ -234,7 +234,7 @@ pub fn setup_worktree(repo_base: str, worktree_path: str) needs { std.sys.Fs, To
 }
 
 /// Runs `.hooks/<hook_name>` inside `worktree_path` if present and executable.
-pub fn run_repo_hook(repo_base: str, worktree_path: str, hook_name: str) needs {
+pub fn run_repo_hook(repo_base: str, worktree_path: str, hook_name: str, quiet: bool) needs {
     std.sys.Fs,
     Tools,
 } fails { Error } {
@@ -245,5 +245,5 @@ pub fn run_repo_hook(repo_base: str, worktree_path: str, hook_name: str) needs {
 
     let envrc_path = std.path.join(worktree_path, ".envrc")
     let use_direnv = fs_is_file(envrc_path) && Tools.has_tool("direnv")
-    Tools.run_hook(hook_path, worktree_path, use_direnv)?
+    Tools.run_hook(hook_path, worktree_path, use_direnv, quiet)?
 }

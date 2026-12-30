@@ -27,17 +27,40 @@ test "cli parses init defaults to master" {
 test "cli parses add with flags" {
     let parsed = cli.parse_spec<Cli>(
         sap_spec(),
-        ["add", "auth", "-t", "fix", "--from", "origin/main", "--no-hooks", "-p"],
+        ["add", "auth", "-t", "fix", "--from", "origin/main", "--fetch", "--no-hooks", "-p"],
     )?
     assert parsed == .Add {
-        name: "auth",
+        name: .Some("auth"),
         branch_type: "fix",
         branch: .None,
         from: .Some("origin/main"),
         existing: false,
+        detach: false,
+        move_changes: false,
+        fetch: true,
         no_hooks: true,
         print_path: true,
     }
+
+    let detached = cli.parse_spec<Cli>(sap_spec(), ["add", "-d", "-m", "-p"])?
+    assert detached == .Add {
+        name: .None,
+        branch_type: "feature",
+        branch: .None,
+        from: .None,
+        existing: false,
+        detach: true,
+        move_changes: true,
+        fetch: false,
+        no_hooks: false,
+        print_path: true,
+    }
+
+    let br = cli.parse_spec<Cli>(sap_spec(), ["branch", "feature/named"])?
+    assert br == .Branch { name: "feature/named" }
+
+    let brs = cli.parse_spec<Cli>(sap_spec(), ["branches", "--json", "--fetch"])?
+    assert brs == .Branches { json: true, fetch: true }
 }
 
 test "cli parses aliases, prune -f, and shell-init" {
@@ -63,6 +86,7 @@ test "cli parses aliases, prune -f, and shell-init" {
 test "run_cli writes SAP_CD_FILE on switch" {
     provide {
         std.sys.MemFs,
+        std.sys.Random.Fixed,
         TestCdEnv("/tmp/sap-cd"),
         QuietStdio,
         MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),

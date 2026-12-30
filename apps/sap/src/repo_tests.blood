@@ -14,23 +14,45 @@ priv layer FakeTools(
     fn nix_flake_lock(_dir: str) fails { Error } {}
     fn nix_flake_update(_dir: str) fails { Error } {}
     fn is_executable(_path: str) -> bool { hook_executable }
-    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool) fails { Error } {}
+    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool, _quiet: bool) fails { Error } {}
 }
 
 priv layer StubGit(common: str, bare: bool, has_envrc: bool): Git {
     fn common_dir(_cwd: str) -> str fails { Error } { common.clone() }
     fn is_bare_repo(_dir: str) -> bool { bare }
     fn list_worktrees(_dir: str) -> Vec<Worktree> fails { Error } { [] }
+    fn list_local_branches(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn list_remote_branches(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn ref_exists(_dir: str, _ref_name: str) -> bool { false }
     fn main_branch(_dir: str) -> str fails { Error } { "main" }
     fn init_bare(_dir: str, _branch: str) fails { Error } {}
-    fn clone_bare(_url: str, _dir: str) fails { Error } {}
-    fn fetch_origin(_dir: str) fails { Error } {}
+    fn clone_bare(_url: str, _dir: str, _quiet: bool) fails { Error } {}
+    fn fetch_origin(_dir: str, _quiet: bool) fails { Error } {}
     fn has_remote_fetch(_dir: str) -> bool { true }
     fn set_remote_fetch(_dir: str) fails { Error } {}
     fn has_tracked_file(_dir: str, spec: str) -> bool { has_envrc && spec == "HEAD:.envrc" }
     fn worktree_add_orphan_locked(_dir: str, _path: str, _branch: str) fails { Error } {}
     fn worktree_add_locked(_dir: str, _path: str, _branch: str) fails { Error } {}
-    fn worktree_add(_dir: str, _path: str, _branch: str, _existing: bool, _from_ref: Option<str>) fails { Error } {}
+    fn worktree_add(
+        _dir: str,
+        _path: str,
+        _branch: str,
+        _existing: bool,
+        _from_ref: Option<str>,
+        _quiet: bool,
+    ) fails { Error } {}
+    fn worktree_add_detached(_dir: str, _path: str, _from_ref: Option<str>, _quiet: bool) fails { Error } {}
+    fn worktree_add_track(
+        _dir: str,
+        _path: str,
+        _branch: str,
+        _remote_ref: str,
+        _quiet: bool,
+    ) fails { Error } {}
+    fn switch_new_branch(_dir: str, _branch: str) fails { Error } {}
+    fn stash_push(_dir: str, _message: str) fails { Error } {}
+    fn stash_apply(_dir: str, _stash_ref: str) fails { Error } {}
+    fn stash_drop(_dir: str, _stash_ref: str) fails { Error } {}
     fn worktree_remove(_dir: str, _path: str, _force: bool) fails { Error } {}
     fn worktree_prune(_dir: str) fails { Error } {}
     fn delete_branch(_dir: str, _branch: str, _force: bool) fails { Error } {}
@@ -130,13 +152,13 @@ test "run_repo_hook runs when executable and skips when not" {
     } {
         std.sys.Fs.make_dir_all("/repo/feat")?
         std.sys.write_text("/repo/feat/.envrc", "use flake\n")?
-        run_repo_hook("/repo", "/repo/feat", AFTER_ADD_HOOK)?
+        run_repo_hook("/repo", "/repo/feat", AFTER_ADD_HOOK, false)?
     }
 
     provide {
         std.sys.MemFs,
         FakeTools(false, false, false),
     } {
-        run_repo_hook("/repo", "/repo/feat", AFTER_ADD_HOOK)?
+        run_repo_hook("/repo", "/repo/feat", AFTER_ADD_HOOK, false)?
     }
 }

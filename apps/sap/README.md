@@ -38,7 +38,9 @@ eval "$(sap shell-init bash --aliases)"
 | --- | --- |
 | `sap init <name> [-b BRANCH] [--no-nix] [-p]` | Initialize a new bare worktree repository (default branch: `master`) |
 | `sap clone <url> [dir] [--no-nix] [-p]` | Clone a repository as a bare worktree container |
-| `sap add <name> [-t TYPE] [-b BRANCH] [--from REF] [-e] [--no-hooks] [-p]` | Create a new worktree, copy `.shared/`, run `direnv allow` and hooks |
+| `sap add [name] [-t TYPE] [-b BRANCH] [--from REF] [-e] [-d] [-m] [--fetch] [--no-hooks] [-p]` | Create a new worktree (branch, existing local/remote branch, or detached with random name; `-m` moves uncommitted changes), copy `.shared/`, run `direnv allow` and hooks |
+| `sap branch <name>` | Create and switch to a new branch in the current worktree |
+| `sap branches [--json] [--fetch]` | List available (unchecked-out) local and remote branches |
 | `sap switch [name] [-p]` (`sw`) | Switch worktree (interactive TUI picker when omitted) |
 | `sap list [--json]` (`ls`) | List worktrees in the current repository |
 | `sap remove [name] [-f] [-D]` (`rm`) | Remove a worktree (interactive TUI picker when omitted) |

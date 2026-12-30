@@ -33,8 +33,8 @@ pub enum Cli {
     },
     /// Create a new worktree and run setup hooks
     Add {
-        @cli.Command(positional: true, value_name: "NAME", help: "worktree directory name")
-        name: str,
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree directory name (or branch with --existing; optional with --detach)")
+        name: Option<str>,
         @cli.Command(short: "t", long: "type", default: "feature", value_name: "TYPE", help: "branch prefix type")
         branch_type: str,
         @cli.Command(short: "b", value_name: "BRANCH", help: "explicit branch name (overrides --type)")
@@ -43,10 +43,28 @@ pub enum Cli {
         from: Option<str>,
         @cli.Command(short: "e", help: "attach worktree to an existing local or remote branch")
         existing: bool,
+        @cli.Command(short: "d", help: "create a detached HEAD worktree (random name if NAME is omitted)")
+        detach: bool,
+        @cli.Command(short: "m", long: "move", help: "move uncommitted changes from the current worktree into the new worktree")
+        move_changes: bool,
+        @cli.Command(help: "fetch origin before creating the worktree")
+        fetch: bool,
         @cli.Command(help: "skip running after-worktree-add hook")
         no_hooks: bool,
         @cli.Command(short: "p", help: "print created worktree path to stdout")
         print_path: bool,
+    },
+    /// Create and switch to a new branch in the current worktree
+    Branch {
+        @cli.Command(positional: true, value_name: "NAME", help: "new branch name")
+        name: str,
+    },
+    /// List available (unchecked-out) local and remote branches
+    Branches {
+        @cli.Command(help: "output branches as JSON")
+        json: bool,
+        @cli.Command(help: "fetch origin before listing branches")
+        fetch: bool,
     },
     /// Switch to another worktree (interactive picker if no name given)
     @cli.Command(alias: "sw")
@@ -140,6 +158,7 @@ priv fn write_cd_file(target: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
 
 priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
     std.sys.Fs,
+    std.sys.Random,
     Git,
     Tools,
     Picker,
@@ -150,15 +169,20 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
             cmd_init(cwd, name, branch, InitOptions { no_nix, print_path })?,
         .Clone { url, dir, no_nix, print_path } =>
             cmd_clone(cwd, url, dir, CloneOptions { no_nix, print_path })?,
-        .Add { name, branch_type, branch, from, existing, no_hooks, print_path } =>
+        .Add { name, branch_type, branch, from, existing, detach, move_changes, fetch, no_hooks, print_path } =>
             cmd_add(cwd, name, AddOptions {
                 branch_type,
                 branch,
                 from_ref: from,
                 existing,
+                detach,
+                move_changes,
+                fetch,
                 no_hooks,
                 print_path,
             })?,
+        .Branch { name } => cmd_branch(cwd, name)?,
+        .Branches { json, fetch } => cmd_branches(cwd, BranchesOptions { json, fetch })?,
         .Switch { name, print_path } => cmd_switch(cwd, name, print_path)?,
         .List { json } => cmd_list(cwd, json)?,
         .Remove { name, force, delete_branch } =>
@@ -176,6 +200,7 @@ pub fn run_cli(args: [str], cwd: str) -> u8 needs {
     std.sys.Stdio,
     std.sys.Env,
     std.sys.Fs,
+    std.sys.Random,
     Git,
     Tools,
     Picker,
