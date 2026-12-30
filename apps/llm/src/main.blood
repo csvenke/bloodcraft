@@ -30,6 +30,8 @@ pub enum Cli {
     Commit {
         @cli.Command(short: "a", help: "amend the previous commit")
         amend: bool,
+        @cli.Command(short: "p", long: "print", help: "print drafted commit message without committing")
+        print_only: bool,
     },
     /// GitHub-related commands
     Gh(GhCommand),
@@ -57,10 +59,7 @@ priv fn dispatch(move cmd: Cli) -> str needs { Provider, Git, GitHub } fails { E
     match move cmd {
         .Root => "",
         .Ask { question } => run_ask(question.view_of())?,
-        .Commit { amend } => {
-            run_commit(amend)?
-            ""
-        },
+        .Commit { amend, print_only } => run_commit(CommitOptions { amend, print_only })?,
         .Gh(.Pr) => run_pr()?,
     }
 }

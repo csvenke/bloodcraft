@@ -129,12 +129,51 @@ test "run_commit runs staged diff and commits generated message" {
         FixedCommitProvider("fix: resolve bug"),
         StubCommitGit(state),
     } {
-        run_commit(false)?
+        let out = run_commit(CommitOptions {})?
+        assert out == ""
     }
 
     let final = std.sync.Shared.with_mutex(state) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
     assert final.committed_msg == .Some("fix: resolve bug")
     assert !final.committed_amend
+}
+
+test "run_commit with print_only returns trimmed message without committing" {
+    let state = std.sync.Shared.new_mutex(StubCommitGitState {
+        staged_diff: "some changes",
+        branch: "feature/add-print",
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide {
+        FixedCommitProvider("  feat(llm): add print flag\n"),
+        StubCommitGit(state),
+    } {
+        let out = run_commit(CommitOptions { print_only: true })?
+        assert out == "feat(llm): add print flag"
+    }
+
+    let final = std.sync.Shared.with_mutex(state) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert final.committed_msg == .None
+
+    let amend_state = std.sync.Shared.new_mutex(StubCommitGitState {
+        rev_diff: "amend diff",
+        branch: "master",
+        has_parent: true,
+    })
+    defer std.sync.Shared.release_mutex(move amend_state)
+
+    provide {
+        FixedCommitProvider("  fix(llm): amended draft\n"),
+        StubCommitGit(amend_state),
+    } {
+        let out = run_commit(CommitOptions { amend: true, print_only: true })?
+        assert out == "fix(llm): amended draft"
+    }
+
+    let final_amend = std.sync.Shared.with_mutex(amend_state) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
+    assert final_amend.used_revision == .Some("HEAD~1")
+    assert final_amend.committed_msg == .None
 }
 
 test "run_commit amend uses HEAD~1 when parent exists and empty tree for root commit" {
@@ -149,7 +188,7 @@ test "run_commit amend uses HEAD~1 when parent exists and empty tree for root co
         FixedCommitProvider("feat: amended"),
         StubCommitGit(with_parent),
     } {
-        run_commit(true)?
+        let _ = run_commit(CommitOptions { amend: true })?
     }
 
     let s1 = std.sync.Shared.with_mutex(with_parent) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
@@ -168,7 +207,7 @@ test "run_commit amend uses HEAD~1 when parent exists and empty tree for root co
         FixedCommitProvider("feat: root commit"),
         StubCommitGit(no_parent),
     } {
-        run_commit(true)?
+        let _ = run_commit(CommitOptions { amend: true })?
     }
 
     let s2 = std.sync.Shared.with_mutex(no_parent) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
@@ -184,10 +223,10 @@ test "run_commit fails on empty diff, provider error, and git commit error" {
         FixedCommitProvider("unused"),
         StubCommitGit(empty),
     } {
-        let r1: Result<(), Error> = try run_commit(false)
+        let r1: Result<str, Error> = try run_commit(CommitOptions {})
         assert r1.err() == .Some(.NoStagedChanges)
 
-        let r2: Result<(), Error> = try run_commit(true)
+        let r2: Result<str, Error> = try run_commit(CommitOptions { amend: true })
         assert r2.err() == .Some(.NoChangesToAmend)
     }
 
@@ -202,7 +241,7 @@ test "run_commit fails on empty diff, provider error, and git commit error" {
         ErrCommitProvider,
         StubCommitGit(has_diff),
     } {
-        let r3: Result<(), Error> = try run_commit(false)
+        let r3: Result<str, Error> = try run_commit(CommitOptions {})
         assert r3.err() == .Some(.Api { message: "API error" })
     }
 
@@ -210,7 +249,7 @@ test "run_commit fails on empty diff, provider error, and git commit error" {
         FixedCommitProvider("feat: test"),
         StubCommitGit(has_diff),
     } {
-        let r4: Result<(), Error> = try run_commit(false)
+        let r4: Result<str, Error> = try run_commit(CommitOptions {})
         assert r4.is_err()
     }
 
@@ -224,7 +263,7 @@ test "run_commit fails on empty diff, provider error, and git commit error" {
         FixedCommitProvider("   \n  "),
         StubCommitGit(empty_reply),
     } {
-        let r5: Result<(), Error> = try run_commit(false)
+        let r5: Result<str, Error> = try run_commit(CommitOptions {})
         assert r5.err() == .Some(.Api { message: "provider returned an empty commit message" })
     }
     let s5 = std.sync.Shared.with_mutex(empty_reply) { mut s => std.mem.replace(mut s, StubCommitGitState {}) }
