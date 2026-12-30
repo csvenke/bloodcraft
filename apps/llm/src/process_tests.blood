@@ -31,80 +31,6 @@ priv layer FakeProcess(state: std.sync.Shared<std.sync.Mutex<FakeProcState>>): s
     fn exit(_code: u8) {}
 }
 
-test "run_capture trims stdout and uses concise labels with stderr/stdout/status fallbacks" {
-    let state = std.sync.Shared.new_mutex(FakeProcState {
-        next_output: std.sys.Output {
-            status: .Code { code: 0 },
-            stdout: "  hello world \n",
-            stderr: "",
-        },
-    })
-    defer std.sync.Shared.release_mutex(move state)
-
-    provide { FakeProcess(state) } {
-        let out = run_capture(CommandSpec { program: "git", args: ["status", "--short"] })?
-        assert out == "hello world"
-    }
-
-    // Non-zero with stderr omits sensitive/huge trailing args from command label.
-    std.sync.Shared.with_mutex(state) { mut s =>
-        s.next_output = std.sys.Output {
-            status: .Code { code: 1 },
-            stdout: "",
-            stderr: "permission denied\n",
-        }
-    }
-    provide { FakeProcess(state) } {
-        let res: Result<str, Error> = try run_capture(CommandSpec {
-            program: "gh",
-            args: ["pr", "create", "--body=very long generated body"],
-        })
-        assert res == .Err(.CommandFailed { command: "gh pr", detail: "permission denied" })
-    }
-
-    // Non-zero with empty stderr falls back to stdout.
-    std.sync.Shared.with_mutex(state) { mut s =>
-        s.next_output = std.sys.Output {
-            status: .Code { code: 2 },
-            stdout: "nothing to commit\n",
-            stderr: "   ",
-        }
-    }
-    provide { FakeProcess(state) } {
-        let res: Result<str, Error> = try run_capture(CommandSpec {
-            program: "git",
-            args: ["commit"],
-        })
-        assert res == .Err(.CommandFailed { command: "git commit", detail: "nothing to commit" })
-    }
-
-    // Non-zero with empty stderr and stdout falls back to exit status.
-    std.sync.Shared.with_mutex(state) { mut s =>
-        s.next_output = std.sys.Output {
-            status: .Code { code: 128 },
-            stdout: "",
-            stderr: "",
-        }
-    }
-    provide { FakeProcess(state) } {
-        let res: Result<str, Error> = try run_capture(CommandSpec {
-            program: "git",
-            args: ["diff"],
-        })
-        assert res == .Err(.CommandFailed { command: "git diff", detail: "exited with status 128" })
-    }
-
-    // Spawn failure maps IoError cleanly.
-    std.sync.Shared.with_mutex(state) { mut s => s.fail_io = true }
-    provide { FakeProcess(state) } {
-        let res: Result<str, Error> = try run_capture(CommandSpec {
-            program: "missing-bin",
-            args: [],
-        })
-        assert res.is_err()
-    }
-}
-
 test "Git.Live passes --no-color --no-ext-diff and -- before branch on push" {
     let state = std.sync.Shared.new_mutex(FakeProcState {
         next_output: std.sys.Output {
@@ -131,6 +57,21 @@ test "Git.Live passes --no-color --no-ext-diff and -- before branch on push" {
         Git.push_with_upstream("feat/x")?
         let args4 = std.sync.Shared.with_mutex(state) { s => s.recorded_args.clone() }
         assert args4 == ["push", "-u", "origin", "--", "feat/x"]
+    }
+}
+
+test "Git.Live.default_branch returns origin-prefixed branch from origin/HEAD or fallback" {
+    let state = std.sync.Shared.new_mutex(FakeProcState {
+        next_output: std.sys.Output {
+            status: .Code { code: 0 },
+            stdout: "origin/trunk\n",
+            stderr: "",
+        },
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide { FakeProcess(state), Git.Live } {
+        assert Git.default_branch()? == "origin/trunk"
     }
 }
 

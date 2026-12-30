@@ -13,8 +13,8 @@ pub service Git {
     fn commit(msg: str, amend: bool) fails { Error }
 }
 
-priv fn git_spec(move args: Vec<str>) -> CommandSpec {
-    CommandSpec { program: "git", args }
+priv fn git_spec(move args: Vec<str>) -> process.CommandSpec {
+    process.CommandSpec { program: "git", args }
 }
 
 pub layer Git.Live: Git needs { std.sys.Process } {
@@ -39,16 +39,18 @@ pub layer Git.Live: Git needs { std.sys.Process } {
     }
 
     fn current_branch() -> str fails { Error } {
-        run_capture(git_spec(["branch", "--show-current"]))?
+        try { git.current_branch(".")? } catch {
+            git.Error.NotInRepo => fail .CommandFailed { command: "git branch", detail: "not in a git repository" },
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
     }
 
     fn default_branch() -> str fails { Error } {
-        run_capture(git_spec([
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "refs/remotes/origin/HEAD",
-        ]))?
+        let branch = try { git.default_branch(".")? } catch {
+            git.Error.NotInRepo => fail .CommandFailed { command: "git rev-parse", detail: "not in a git repository" },
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
+        "origin/${branch}"
     }
 
     fn merge_base(base: str, head: str) -> str fails { Error } {
