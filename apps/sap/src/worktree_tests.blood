@@ -101,15 +101,6 @@ test "repo_dir_from_url handles https, ssh, and trailing slashes" {
     assert bad.is_err()
 }
 
-test "parse_main_branch strips origin prefix" {
-    assert parse_main_branch("origin/main\n")? == "main"
-    assert parse_main_branch("refs/remotes/origin/master")? == "master"
-    assert parse_main_branch("origin/release/v1")? == "release/v1"
-
-    let bad: Result<str, Error> = try parse_main_branch("origin/HEAD")
-    assert bad.is_err()
-}
-
 test "resolve_add_branch precedence" {
     assert resolve_add_branch("login", "feature", .None, false) == "feature/login"
     assert resolve_add_branch("login", "fix", .None, false) == "fix/login"

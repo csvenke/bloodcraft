@@ -6,7 +6,9 @@ Package {
     entry: "sap.main"
     ffi: Ffi {}
     deps: [
+        Dep { name: "git" }
         Dep { name: "picker", caps: [.Env], allow_ffi: true }
+        Dep { name: "process" }
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
     ]
 }

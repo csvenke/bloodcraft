@@ -140,12 +140,12 @@ pub fn build_rebase_args(target: str) -> Vec<str> {
     ["rebase", "--", target.clone()]
 }
 
-priv fn git_in(dir: str, move args: Vec<str>) -> CommandSpec {
+priv fn git_in(dir: str, move args: Vec<str>) -> process.CommandSpec {
     let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
-    CommandSpec { program: "git", args, cwd }
+    process.CommandSpec { program: "git", args, cwd }
 }
 
-priv fn run_git(move spec: CommandSpec, quiet: bool) needs { std.sys.Process } fails { Error } {
+priv fn run_git(move spec: process.CommandSpec, quiet: bool) needs { std.sys.Process } fails { Error } {
     if quiet {
         let _ = run_capture(move spec)?
     } else {
@@ -155,9 +155,9 @@ priv fn run_git(move spec: CommandSpec, quiet: bool) needs { std.sys.Process } f
 
 pub layer Git.Live: Git needs { std.sys.Process } {
     fn common_dir(cwd: str) -> str fails { Error } {
-        try { run_capture(git_in(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))? } catch {
-            Error.CommandFailed { .. } => fail .NotInRepo,
-            err => fail err,
+        try { git.common_dir(cwd)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
         }
     }
 
@@ -203,30 +203,9 @@ pub layer Git.Live: Git needs { std.sys.Process } {
     }
 
     fn main_branch(dir: str) -> str fails { Error } {
-        let head_res: Result<str, Error> = try {
-            let raw = run_capture(git_in(dir, ["rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"]))?
-            parse_main_branch(raw)?
-        }
-        if head_res is .Ok(branch) {
-            return branch
-        }
-
-        let fallbacks: [str; 2] = ["main", "master"]
-        for candidate in fallbacks {
-            let verify_res: Result<str, Error> = try run_capture(git_in(dir, [
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "refs/remotes/origin/${candidate}",
-            ]))
-            if verify_res.is_ok() {
-                return candidate.clone()
-            }
-        }
-
-        fail .CommandFailed {
-            command: "git rev-parse",
-            detail: "could not determine default branch from origin/HEAD (run 'git remote set-head origin --auto')",
+        try { git.default_branch(dir)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
         }
     }
 
@@ -339,8 +318,10 @@ pub layer Git.Live: Git needs { std.sys.Process } {
     }
 
     fn is_clean(dir: str) -> bool fails { Error } {
-        let status = run_capture(git_in(dir, ["status", "--porcelain"]))?
-        status.is_empty()
+        try { git.is_clean(dir)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
     }
 
     fn merge_ff_only(dir: str, target: str) fails { Error } {
