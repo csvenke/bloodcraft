@@ -16,6 +16,14 @@ dev ~/work ~/personal   # search specific paths
 dev -p                  # print selected path instead of opening $EDITOR
 ```
 
+## Shell integration
+
+Add to `~/.bashrc` for a safe `dc` (`cd` to selected project) helper:
+
+```bash
+eval "$(dev --shell-init bash)"
+```
+
 ## Configuration
 
 - `VISUAL` / `EDITOR` — editor to launch in the selected project
