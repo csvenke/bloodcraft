@@ -257,21 +257,6 @@ pub fn resolve_add_branch(
     "${branch_type}/${worktree_name}"
 }
 
-/// Strips `origin/` (or any leading `refs/remotes/origin/`) from a symbolic ref output.
-pub fn parse_main_branch(raw: str) -> str fails { Error } {
-    let trimmed = raw.trim()
-    let stripped = strip_prefix(trimmed, "refs/remotes/origin/")
-        ?? strip_prefix(trimmed, "origin/")
-        ?? trimmed
-    if stripped.is_empty() || stripped == "HEAD" {
-        fail .CommandFailed {
-            command: "git rev-parse",
-            detail: "could not determine default branch from origin/HEAD",
-        }
-    }
-    stripped
-}
-
 /// Finds the worktree checked out on `branch_name`, if any.
 pub fn find_by_branch(worktrees: [Worktree], branch_name: str) -> Option<Worktree> {
     for wt in worktrees {

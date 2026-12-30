@@ -15,14 +15,14 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     }
 
     fn direnv_allow(dir: str) fails { Error } {
-        let _ = run_capture(CommandSpec {
+        let _ = run_capture(process.CommandSpec {
             program: "direnv",
             args: ["allow", dir.clone()],
         })?
     }
 
     fn nix_flake_lock(dir: str) fails { Error } {
-        let _ = run_capture(CommandSpec {
+        let _ = run_capture(process.CommandSpec {
             program: "nix",
             args: ["flake", "lock"],
             cwd: .Some(dir.clone()),
@@ -30,7 +30,7 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     }
 
     fn nix_flake_update(dir: str) fails { Error } {
-        run_interactive(CommandSpec {
+        run_interactive(process.CommandSpec {
             program: "nix",
             args: ["flake", "update"],
             cwd: .Some(dir.clone()),
@@ -49,13 +49,13 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
 
     fn run_hook(hook_path: str, worktree_path: str, use_direnv: bool, quiet: bool) fails { Error } {
         let spec = if use_direnv {
-            CommandSpec {
+            process.CommandSpec {
                 program: "direnv",
                 args: ["exec", worktree_path.clone(), hook_path.clone()],
                 cwd: .Some(worktree_path.clone()),
             }
         } else {
-            CommandSpec {
+            process.CommandSpec {
                 program: hook_path.clone(),
                 args: [],
                 cwd: .Some(worktree_path.clone()),
