@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/csvenke/bloodworks/compare/sap/v0.1.4...sap/v0.1.5) (2026-12-30)
+
+
+### Features
+
+* **sap:** add detached worktrees, branch assignment, branch listing, and --move ([6ec008a](https://github.com/csvenke/bloodworks/commit/6ec008a3c88244a44a877644aac7e9e2d5833e29))
+
 ## [0.1.4](https://github.com/csvenke/bloodworks/compare/sap/v0.1.3...sap/v0.1.4) (2026-12-29)
 
 
