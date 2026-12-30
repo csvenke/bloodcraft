@@ -1,0 +1,22 @@
+namespace clot
+
+pub service Signaler {
+    fn send(pid: u32, sig: Signal) -> SignalResult fails { Error }
+}
+
+pub layer Signaler.Live: Signaler needs { std.sys.ProcSys } {
+    fn send(pid: u32, sig: Signal) -> SignalResult fails { Error } {
+        let _ = try { std.sys.ProcSys.send_signal(pid.to_i32(), signal_number(sig))? } catch {
+            e => {
+                if e.code == std.os.ESRCH {
+                    return .AlreadyExited
+                }
+                if e.code == std.os.EPERM {
+                    fail .PermissionDenied { pid }
+                }
+                fail .SignalFailed { pid, detail: e.message() }
+            },
+        }
+        .Signaled
+    }
+}

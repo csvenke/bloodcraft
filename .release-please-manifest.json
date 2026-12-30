@@ -1,4 +1,5 @@
 {
+  "apps/clot": "0.1.0",
   "apps/dev": "0.1.2",
   "apps/llm": "0.1.2",
   "apps/run": "0.1.3",

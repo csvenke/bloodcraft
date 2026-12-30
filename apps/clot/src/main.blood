@@ -1,0 +1,230 @@
+namespace clot
+
+priv const VERSION: str = "0.1.0" // x-release-please-version
+
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(short: "v", help: "print version")
+    version: bool,
+    @cli.Command(short: "f", help: "force kill with SIGKILL instead of SIGTERM")
+    force: bool,
+    @cli.Command(short: "l", help: "list listening TCP ports")
+    list: bool,
+    @cli.Command(short: "p", help: "print selected PID instead of killing")
+    print_pid: bool,
+    @cli.Command(short: "a", help: "include other users' processes when readable (e.g. with sudo)")
+    all: bool,
+    @cli.Command(positional: true, value_name: "PORT", help: "TCP port(s) to clot directly")
+    ports: Vec<str>,
+}
+
+priv fn clot_spec() -> cli.Spec {
+    let spec = cli.root("clot", "Interactive TCP port and process killer for the terminal")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["clot [options] [port...]"])
+}
+
+pub fn format_error(err: Error) -> str {
+    match err {
+        .Io { detail } => detail.clone(),
+        .InvalidPort { raw } => "invalid port: ${raw}",
+        .NoListeners => "no listening TCP ports found",
+        .PortNotFound { port } => "no process listening on port ${port}",
+        .PortHidden { port } => "port ${port} is listening, but its process is not readable (try sudo)",
+        .Cancelled => "no port selected",
+        .PermissionDenied { pid } => "permission denied signaling pid ${pid}",
+        .SignalFailed { pid, detail } => "failed to signal pid ${pid}: ${detail}",
+    }
+}
+
+priv fn dedupe_ports(ports: [u16]) -> Vec<u16> {
+    let seen: Set<u16> = Set.new()
+    let out: Vec<u16> = Vec.with_capacity(ports.len())
+    for port in ports {
+        if seen.insert(port) {
+            out.push(port)
+        }
+    }
+    out
+}
+
+priv fn find_listeners_for_ports(report: ScanReport, ports: [u16]) -> Vec<Listener> fails { Error } {
+    let unique_ports = dedupe_ports(ports)
+    let matched: Vec<Listener> = []
+    for port in unique_ports {
+        let found = false
+        for l in report.listeners {
+            if l.port == port {
+                matched.push(l.clone())
+                found = true
+            }
+        }
+        if !found {
+            if report.hidden_ports.contains(port) {
+                fail .PortHidden { port }
+            }
+            fail .PortNotFound { port }
+        }
+    }
+    matched
+}
+
+priv fn signal_line(l: Listener, sig: Signal, res: SignalResult) -> str {
+    match res {
+        .Signaled => "clotted ${l.name} (pid ${l.pid}) on :${l.port} with ${signal_label(sig)}",
+        .AlreadyExited => "pid ${l.pid} (${l.name}) on :${l.port} already exited",
+    }
+}
+
+pub fn execute(
+    ports: [u16],
+    options: Options,
+    home: Option<str>,
+) -> Outcome needs {
+    Scanner,
+    Picker,
+    Signaler,
+} fails { Error } {
+    let report = Scanner.scan(options.all)?
+    let sig = if options.force { Signal.Kill } else { Signal.Term }
+
+    if !ports.is_empty() {
+        let matched = find_listeners_for_ports(report, ports)?
+        if options.list {
+            return .Lines { lines: format_list_lines(matched.view_of(), home) }
+        }
+
+        let seen: Set<u32> = Set.new()
+        let lines: Vec<str> = []
+        let errors: Vec<str> = []
+        for l in matched {
+            if !seen.insert(l.pid) {
+                continue
+            }
+            if options.print_pid {
+                lines.push("${l.pid}")
+            } else {
+                let res = try { Signaler.send(l.pid, sig)? } catch {
+                    err => {
+                        errors.push(format_error(err))
+                        continue
+                    },
+                }
+                lines.push(signal_line(l, sig, res))
+            }
+        }
+        return .Lines { lines, errors }
+    }
+
+    if options.list {
+        return .Lines { lines: format_list_lines(report.listeners.view_of(), home) }
+    }
+
+    if report.listeners.is_empty() {
+        fail .NoListeners
+    }
+
+    let .Some(selected) = Picker.pick(report.listeners.view_of(), home)? else {
+        fail .Cancelled
+    }
+
+    if options.print_pid {
+        return .Lines { lines: ["${selected.pid}"] }
+    }
+
+    let res = Signaler.send(selected.pid, sig)?
+    .Lines {
+        lines: [signal_line(selected, sig, res)],
+    }
+}
+
+priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${s}\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("${e}")
+            1u8
+        },
+    }
+}
+
+priv fn write_lines(lines: [str]) -> u8 needs { std.sys.Stdio } {
+    for line in lines {
+        let rc = write_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+priv fn run_cli(args: [str]) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    Scanner,
+    Picker,
+    Signaler,
+} {
+    let c = try { cli.parse_spec<Cli>(clot_spec(), args)? } catch {
+        u => return cli.report(move u),
+    }
+
+    if c.version {
+        return write_line(VERSION)
+    }
+
+    let ports = try { parse_ports(c.ports.view_of())? } catch {
+        err => {
+            std.sys.Stdio.eprintln(format_error(err))
+            return 1u8
+        },
+    }
+
+    let options = Options {
+        force: c.force,
+        list: c.list,
+        print_pid: c.print_pid,
+        all: c.all,
+    }
+    let home = std.sys.Env.var("HOME")
+    let outcome = try { execute(ports.view_of(), options, home)? } catch {
+        err => {
+            std.sys.Stdio.eprintln(format_error(err))
+            return 1u8
+        },
+    }
+
+    match outcome {
+        .Lines { lines, errors } => {
+            let rc = write_lines(lines.view_of())
+            for err in errors {
+                std.sys.Stdio.eprintln(err)
+            }
+            if rc != 0u8 || !errors.is_empty() {
+                1u8
+            } else {
+                0u8
+            }
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        std.sys.ProcSys,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        ProcFs.Live,
+        Scanner.Live,
+        Picker.Live,
+        Signaler.Live,
+    } {
+        let raw_args = std.os.args()
+        run_cli(raw_args.view_of())
+    }
+}

@@ -1,0 +1,12 @@
+/// `clot`: interactive TCP port and process killer for the terminal, written in Blood.
+Package {
+    name: "clot"
+    version: "0.1.0" // x-release-please-version
+    src: "src"
+    entry: "clot.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "picker", caps: [.Env], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}
