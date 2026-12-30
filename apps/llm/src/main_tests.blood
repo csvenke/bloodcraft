@@ -69,9 +69,12 @@ test "cli parses version, ask with hyphenated words, commit flags, and nested gh
     assert cli.parse_spec<Cli>(llm_spec(), ["ask", "how", "does", "-v", "work?"])?
         == .Ask { question: ["how", "does", "-v", "work?"] }
 
-    assert cli.parse_spec<Cli>(llm_spec(), ["commit"])? == .Commit { amend: false }
-    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "-a"])? == .Commit { amend: true }
-    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "--amend"])? == .Commit { amend: true }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit"])? == .Commit { amend: false, print_only: false }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "-a"])? == .Commit { amend: true, print_only: false }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "--amend"])? == .Commit { amend: true, print_only: false }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "-p"])? == .Commit { amend: false, print_only: true }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "--print"])? == .Commit { amend: false, print_only: true }
+    assert cli.parse_spec<Cli>(llm_spec(), ["commit", "-a", "-p"])? == .Commit { amend: true, print_only: true }
     assert cli.parse_spec<Cli>(llm_spec(), ["gh", "pr"])? == .Gh(.Pr)
 
     let bad_gh: Result<Cli, cli.Usage> = try cli.parse_spec<Cli>(llm_spec(), ["gh", "issue"])
@@ -248,4 +251,61 @@ test "run_cli runs commit and commit -a end-to-end" {
     let got = std.sync.Shared.with_mutex(rec) { mut r => std.mem.replace(mut r, RecordedCliCommit {}) }
     assert got.msg == .Some("feat: amend commit")
     assert got.amend
+}
+
+test "run_cli runs commit -p and commit -a -p without committing" {
+    let buf = std.sync.Shared.new_mutex(CapturedStdio {})
+    defer std.sync.Shared.release_mutex(move buf)
+    let rec = std.sync.Shared.new_mutex(RecordedCliCommit {})
+    defer std.sync.Shared.release_mutex(move rec)
+
+    let env1 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
+    let code1 = provide {
+        CaptureStdio(buf),
+        std.sys.Env.Fixed(move env1),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        RecordingCommitGit(rec),
+        NoopGitHub,
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"  feat: printed commit  \n"}}]}"#,
+        )
+        run_cli(["commit", "-p"], false)
+    }
+
+    assert code1 == 0u8
+    let cap1 = std.sync.Shared.with_mutex(buf) { mut c => std.mem.replace(mut c, CapturedStdio {}) }
+    assert cap1.stdout == "feat: printed commit\n"
+    assert cap1.stderr == ""
+    let rec1 = std.sync.Shared.with_mutex(rec) { mut r => std.mem.replace(mut r, RecordedCliCommit {}) }
+    assert rec1.msg == .None
+    assert !rec1.amend
+
+    let env2 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
+    let code2 = provide {
+        CaptureStdio(buf),
+        std.sys.Env.Fixed(move env2),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        RecordingCommitGit(rec),
+        NoopGitHub,
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"fix: amended print"}}]}"#,
+        )
+        run_cli(["commit", "-a", "-p"], false)
+    }
+
+    assert code2 == 0u8
+    let cap2 = std.sync.Shared.with_mutex(buf) { mut c => std.mem.replace(mut c, CapturedStdio {}) }
+    assert cap2.stdout == "fix: amended print\n"
+    assert cap2.stderr == ""
+    let rec2 = std.sync.Shared.with_mutex(rec) { mut r => std.mem.replace(mut r, RecordedCliCommit {}) }
+    assert rec2.msg == .None
+    assert !rec2.amend
 }

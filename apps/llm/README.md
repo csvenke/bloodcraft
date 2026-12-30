@@ -11,7 +11,7 @@ nix profile add github:csvenke/bloodworks#llm
 ## Usage
 
 ```bash
-llm commit                 # draft commit from staged changes (-a to amend)
+llm commit                 # draft commit from staged changes (-a to amend, -p to print)
 llm ask "your question"    # ask a question
 llm gh pr                  # create or update a GitHub PR (requires gh)
 ```

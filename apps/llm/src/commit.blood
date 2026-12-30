@@ -64,11 +64,19 @@ priv fn diff_for_commit(amend: bool) -> str needs { Git } fails { Error } {
     Git.diff_from_revision(EMPTY_TREE_SHA)?
 }
 
-pub fn run_commit(amend: bool) needs { Provider, Git } fails { Error } {
-    let diff = diff_for_commit(amend)?
+@derive(Copy, Eq)
+pub struct CommitOptions {
+    pub amend: bool = false,
+    pub print_only: bool = false,
+}
+
+/// Drafts a commit message from the staged (or amend) diff.
+/// Returns the trimmed message when `options.print_only` is true, or `""` after committing.
+pub fn run_commit(options: CommitOptions) -> str needs { Provider, Git } fails { Error } {
+    let diff = diff_for_commit(options.amend)?
 
     if diff.is_empty() {
-        if amend {
+        if options.amend {
             fail .NoChangesToAmend
         }
         fail .NoStagedChanges
@@ -79,8 +87,13 @@ pub fn run_commit(amend: bool) needs { Provider, Git } fails { Error } {
     let prompt = build_commit_prompt(diff, branch)
 
     let msg = Provider.complete(COMMIT_SYSTEM_PROMPT, prompt)?
-    if msg.trim().is_empty() {
+    let trimmed = msg.trim()
+    if trimmed.is_empty() {
         fail .Api { message: "provider returned an empty commit message" }
     }
-    Git.commit(msg, amend)?
+    if options.print_only {
+        return trimmed
+    }
+    Git.commit(trimmed, options.amend)?
+    ""
 }
