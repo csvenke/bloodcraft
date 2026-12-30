@@ -7,8 +7,8 @@ pub service GitHub {
     fn pr_create(title: str, body: str) -> str fails { Error }
 }
 
-priv fn gh_spec(move args: Vec<str>) -> CommandSpec {
-    CommandSpec { program: "gh", args }
+priv fn gh_spec(move args: Vec<str>) -> process.CommandSpec {
+    process.CommandSpec { program: "gh", args }
 }
 
 pub layer GitHub.Live: GitHub needs { std.sys.Process } {

@@ -5,7 +5,9 @@ Package {
     src: "src"
     entry: "llm.main"
     deps: [
+        Dep { name: "git" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "process" }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
 }

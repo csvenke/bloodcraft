@@ -1,81 +1,13 @@
 namespace llm
 
-@derive(Eq, Show)
-pub struct CommandSpec {
-    pub program: str,
-    pub args: Vec<str>,
-}
-
-priv fn command_label(spec: CommandSpec) -> str {
-    if spec.args.is_empty() {
-        return spec.program.clone()
-    }
-    "${spec.program} ${spec.args[0]}"
-}
-
-priv fn format_exit_detail(status: std.sys.Exit) -> str {
-    match status {
-        .Code { code } => "exited with status ${code}",
-        .Signal { number } => "terminated by signal ${number}",
-        .Unknown => "unknown exit status",
+pub fn run_capture(move spec: process.CommandSpec) -> str needs { std.sys.Process } fails { Error } {
+    try { process.run_capture(move spec)? } catch {
+        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
     }
 }
 
-priv fn to_sys_command(move spec: CommandSpec) -> std.sys.Command {
-    let cmd = std.sys.command(spec.program)
-    std.Vec.append_move(mut cmd.args, move spec.args)
-    cmd
-}
-
-pub fn run_capture(move spec: CommandSpec) -> str needs { std.sys.Process } fails { Error } {
-    let label = command_label(spec)
-    let output = try { std.sys.Process.run_status(to_sys_command(move spec))? } catch {
-        std.sys.IoError { kind, path } => fail .CommandFailed {
-            command: label,
-            detail: "${kind} (${path})",
-        },
-    }
-
-    match output.status {
-        .Code { code: 0 } => output.stdout.trim(),
-        other => {
-            let err_text = output.stderr.trim()
-            let detail = if !err_text.is_empty() {
-                err_text
-            } else {
-                let out_text = output.stdout.trim()
-                if !out_text.is_empty() { out_text } else { format_exit_detail(other) }
-            }
-            fail .CommandFailed { command: label, detail }
-        },
-    }
-}
-
-pub fn run_interactive(move spec: CommandSpec) needs { std.sys.Process } fails { Error } {
-    let label = command_label(spec)
-    let opts = std.sys.SpawnOptions {
-        stdin: .Inherit,
-        stdout: .Inherit,
-        stderr: .Inherit,
-        own_group: false,
-        reset_sigpipe: true,
-    }
-
-    let status = try {
-        let child = std.sys.spawn_io(to_sys_command(move spec), opts)?
-        child.wait()?
-    } catch {
-        std.sys.IoError { kind, path } => fail .CommandFailed {
-            command: label,
-            detail: "${kind} (${path})",
-        },
-    }
-
-    match status {
-        .Code { code: 0 } => (),
-        other => fail .CommandFailed {
-            command: label,
-            detail: format_exit_detail(other),
-        },
+pub fn run_interactive(move spec: process.CommandSpec) needs { std.sys.Process } fails { Error } {
+    try { process.run_interactive(move spec)? } catch {
+        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
     }
 }
