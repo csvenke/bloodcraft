@@ -386,3 +386,120 @@ pub fn format_worktree_table(worktrees: [Worktree], current_dir: str) -> Vec<str
     }
     lines
 }
+
+@derive(Eq, Show, std.Json)
+pub struct BranchList {
+    pub local: Vec<str>,
+    pub remote: Vec<str>,
+}
+
+priv const RANDOM_ADJECTIVES: [str; 24] = [
+    "amber", "brisk", "calm", "daring", "eager", "faint",
+    "gentle", "hidden", "ivory", "jolly", "kind", "lively",
+    "mellow", "nimble", "odd", "proud", "quiet", "rosy",
+    "swift", "tidy", "vivid", "witty", "young", "zesty",
+]
+
+priv const RANDOM_NOUNS: [str; 24] = [
+    "anchor", "breeze", "canyon", "drift", "ember", "forest",
+    "grove", "harbor", "island", "jewel", "meadow", "needle",
+    "orbit", "pillar", "quartz", "river", "signal", "trail",
+    "valley", "wave", "willow", "yonder", "zephyr", "harvest",
+]
+
+/// Formats a `<adjective>-<noun>` worktree name from table indices (modulo table length).
+pub fn random_worktree_name_at(adj_idx: u64, noun_idx: u64) -> str {
+    let adj = RANDOM_ADJECTIVES[adj_idx % 24]
+    let noun = RANDOM_NOUNS[noun_idx % 24]
+    "${adj}-${noun}"
+}
+
+/// Parses raw `git for-each-ref --format=%(refname:short) refs/remotes/origin/` lines
+/// into clean branch names (stripping `origin/` and ignoring `HEAD`/`origin`).
+pub fn parse_remote_branch_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim()
+        if trimmed.is_empty() || trimmed == "origin" || trimmed == "origin/HEAD" || trimmed.contains("->") {
+            continue
+        }
+        let branch = strip_prefix(trimmed, "origin/") ?? trimmed
+        if branch.is_empty() || branch == "HEAD" {
+            continue
+        }
+        if seen.insert(branch.clone()) {
+            out.push(move branch)
+        }
+    }
+    out
+}
+
+/// Parses raw `git for-each-ref --format=%(refname:short) refs/heads/` lines into clean branch names.
+pub fn parse_local_branch_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for raw_line in raw.lines() {
+        let branch = raw_line.trim()
+        if branch.is_empty() {
+            continue
+        }
+        if seen.insert(branch.clone()) {
+            out.push(move branch)
+        }
+    }
+    out
+}
+
+/// Filters local and remote branches to those not currently checked out in any worktree.
+/// Remote branches that already exist locally (checked out or not) are excluded from `remote`.
+pub fn filter_available_branches(
+    local_branches: [str],
+    remote_branches: [str],
+    worktrees: [Worktree],
+) -> BranchList {
+    let checked_out: Set<str> = Set.new()
+    for wt in worktrees {
+        if !wt.bare {
+            if wt.branch is .Some(b) {
+                let _ = checked_out.insert(b.clone())
+            }
+        }
+    }
+
+    let all_local: Set<str> = Set.new()
+    let local: Vec<str> = []
+    for b in local_branches {
+        if !b.is_empty() && all_local.insert(b.clone()) {
+            if !checked_out.contains(b) {
+                local.push(b.clone())
+            }
+        }
+    }
+
+    let seen_remote: Set<str> = Set.new()
+    let remote: Vec<str> = []
+    for b in remote_branches {
+        if !b.is_empty() && b != "HEAD" && !all_local.contains(b) && !checked_out.contains(b) {
+            if seen_remote.insert(b.clone()) {
+                remote.push(b.clone())
+            }
+        }
+    }
+
+    local.sort()
+    remote.sort()
+    BranchList { local, remote }
+}
+
+/// Formats available local and remote branches for human-readable terminal output.
+pub fn format_branch_list(branches: BranchList) -> Vec<str> {
+    let lines: Vec<str> = []
+    for b in branches.local {
+        lines.push(b.clone())
+    }
+    for b in branches.remote {
+        lines.push("${b}  (remote)")
+    }
+    lines
+}

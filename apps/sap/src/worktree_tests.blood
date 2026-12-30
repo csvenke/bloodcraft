@@ -293,3 +293,95 @@ test "prop: parse_porcelain roundtrips generated blocks" (_seed: u64, mut tape: 
     }
     assert actual_prunable == expected_prunable
 }
+
+test "random_worktree_name_at produces valid safe names" {
+    let n0 = random_worktree_name_at(0, 0)
+    assert n0 == "amber-anchor"
+    validate_worktree_name(n0)?
+
+    let wrapped = random_worktree_name_at(24, 25)
+    assert wrapped == "amber-breeze"
+    validate_worktree_name(wrapped)?
+}
+
+test "parse_remote_branch_lines strips origin and ignores HEAD" {
+    let raw = "origin\norigin/HEAD\norigin/main\norigin/feature/pr-1\norigin/HEAD -> origin/main\norigin/main\n"
+    let parsed = parse_remote_branch_lines(raw)
+    assert parsed == ["main", "feature/pr-1"]
+}
+
+test "filter_available_branches excludes checked-out and local-overlapping remotes" {
+    let wts = [
+        Worktree {
+            path: "/r/.git",
+            head: "",
+            branch: .None,
+            bare: true,
+            detached: false,
+            locked: false,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/main",
+            head: "1",
+            branch: .Some("main"),
+            bare: false,
+            detached: false,
+            locked: true,
+            lock_reason: .None,
+            prunable: false,
+            prunable_reason: .None,
+        },
+    ]
+    let res = filter_available_branches(
+        ["main", "feature/draft", "fix/a"],
+        ["main", "feature/draft", "feature/review", "HEAD"],
+        wts,
+    )
+    assert res.local == ["feature/draft", "fix/a"]
+    assert res.remote == ["feature/review"]
+    assert format_branch_list(res) == ["feature/draft", "fix/a", "feature/review  (remote)"]
+}
+
+test "prop: filter_available_branches never leaks checked-out branches or overlaps local and remote" (_seed: u64, mut tape: std.Tape) {
+    let pool = ["main", "dev", "feature/a", "feature/b", "fix/c", "release/v1"]
+    let local: Vec<str> = []
+    let remote: Vec<str> = []
+    let wts: Vec<Worktree> = []
+    let checked_out: Set<str> = Set.new()
+
+    for name in pool {
+        if tape.pick(2) == 1 {
+            local.push(name.clone())
+        }
+        if tape.pick(2) == 1 {
+            remote.push(name.clone())
+        }
+        if tape.pick(3) == 1 {
+            let _ = checked_out.insert(name.clone())
+            wts.push(Worktree {
+                path: "/r/${name}",
+                head: "abc",
+                branch: .Some(name.clone()),
+                bare: false,
+                detached: false,
+                locked: false,
+                lock_reason: .None,
+                prunable: false,
+                prunable_reason: .None,
+            })
+        }
+    }
+
+    let res = filter_available_branches(local.view_of(), remote.view_of(), wts.view_of())
+    for b in res.local {
+        assert !checked_out.contains(b)
+        assert !res.remote.contains(b)
+    }
+    for b in res.remote {
+        assert !checked_out.contains(b)
+        assert !local.contains(b)
+    }
+}

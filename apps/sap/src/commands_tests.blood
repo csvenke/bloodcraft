@@ -86,10 +86,19 @@ priv layer MockGit(
     }
     fn is_bare_repo(_dir: str) -> bool { true }
     fn list_worktrees(_dir: str) -> Vec<Worktree> fails { Error } { wts.clone() }
+    fn list_local_branches(_dir: str) -> Vec<str> fails { Error } {
+        ["main", "feature/login", "feature/draft"]
+    }
+    fn list_remote_branches(_dir: str) -> Vec<str> fails { Error } {
+        ["main", "feature/draft", "feature/review-pr"]
+    }
+    fn ref_exists(_dir: str, ref_name: str) -> bool {
+        ref_name == "refs/heads/feature/draft" || ref_name == "refs/remotes/origin/feature/review-pr"
+    }
     fn main_branch(_dir: str) -> str fails { Error } { default_branch.clone() }
     fn init_bare(_dir: str, _branch: str) fails { Error } {}
-    fn clone_bare(_url: str, _dir: str) fails { Error } {}
-    fn fetch_origin(_dir: str) fails { Error } {}
+    fn clone_bare(_url: str, _dir: str, _quiet: bool) fails { Error } {}
+    fn fetch_origin(_dir: str, _quiet: bool) fails { Error } {}
     fn has_remote_fetch(_dir: str) -> bool { has_fetch }
     fn set_remote_fetch(_dir: str) fails { Error } {}
     fn has_tracked_file(_dir: str, spec: str) -> bool { spec == "HEAD:flake.lock" }
@@ -103,8 +112,63 @@ priv layer MockGit(
             err => fail .Io { detail: "${err.kind}: ${err.path}" },
         }
     }
-    fn worktree_add(_dir: str, path: str, _branch: str, _existing: bool, _from_ref: Option<str>) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
+    fn worktree_add(
+        _dir: str,
+        path: str,
+        _branch: str,
+        _existing: bool,
+        _from_ref: Option<str>,
+        quiet: bool,
+    ) fails { Error } {
+        try {
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("${path}/.mock-kind", if quiet { "add:quiet" } else { "add:interactive" })?
+        } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn worktree_add_detached(_dir: str, path: str, _from_ref: Option<str>, quiet: bool) fails { Error } {
+        try {
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("${path}/.mock-kind", if quiet { "detached:quiet" } else { "detached:interactive" })?
+        } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn worktree_add_track(
+        _dir: str,
+        path: str,
+        _branch: str,
+        _remote_ref: str,
+        quiet: bool,
+    ) fails { Error } {
+        try {
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("${path}/.mock-kind", if quiet { "track:quiet" } else { "track:interactive" })?
+        } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn switch_new_branch(_dir: str, _branch: str) fails { Error } {}
+    fn stash_push(dir: str, _message: str) fails { Error } {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text("${dir}/.mock-stash", "pushed")?
+        } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn stash_apply(dir: str, _stash_ref: str) fails { Error } {
+        try {
+            std.sys.write_text("${dir}/.mock-stash", "applied")?
+        } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn stash_drop(dir: str, _stash_ref: str) fails { Error } {
+        try {
+            std.sys.write_text("${dir}/.mock-stash", "applied+dropped")?
+        } catch {
             err => fail .Io { detail: "${err.kind}: ${err.path}" },
         }
     }
@@ -130,7 +194,7 @@ priv layer MockTools(has_nix: bool, has_direnv: bool): Tools {
     fn nix_flake_lock(_dir: str) fails { Error } {}
     fn nix_flake_update(_dir: str) fails { Error } {}
     fn is_executable(_path: str) -> bool { false }
-    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool) fails { Error } {}
+    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool, _quiet: bool) fails { Error } {}
 }
 
 priv layer MockPicker(index: Option<u64>): Picker {
@@ -187,20 +251,180 @@ test "cmd_clone derives dir from url and rejects option-like url" {
 test "cmd_add copies shared files and rejects traversal, reserved names, and conflicting flags" {
     provide {
         std.sys.MemFs,
+        std.sys.Random.Fixed,
         MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
         MockTools(false, true),
     } {
         std.sys.Fs.make_dir_all("/repos/app.git/.shared")?
         std.sys.write_text("/repos/app.git/.shared/.envrc", "use flake\n")?
 
-        assert (try cmd_add("/repos/app.git/main", "../escape", AddOptions {})) is .Err(.InvalidArgument)
-        assert (try cmd_add("/repos/app.git/main", ".shared", AddOptions {})) is .Err(.InvalidArgument)
-        assert (try cmd_add("/repos/app.git/main", "x", AddOptions { existing: true, from_ref: .Some("main") })) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .Some("../escape"), AddOptions {})) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .Some(".shared"), AddOptions {})) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .Some("x"), AddOptions { existing: true, from_ref: .Some("main") })) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .None, AddOptions {})) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .None, AddOptions { detach: true, existing: true })) is .Err(.InvalidArgument)
+        assert (try cmd_add("/repos/app.git/main", .None, AddOptions { detach: true, branch: .Some("x") })) is .Err(.InvalidArgument)
 
-        let out = cmd_add("/repos/app.git/main", "payments", AddOptions { print_path: true })?
+        let out = cmd_add("/repos/app.git/main", .Some("payments"), AddOptions { print_path: true })?
         assert out.cd_target == .Some("/repos/app.git/payments")
         assert out.stdout == ["/repos/app.git/payments"]
         assert std.sys.Fs.read_text("/repos/app.git/payments/.envrc")? == "use flake\n"
+    }
+}
+
+test "cmd_add supports detached worktrees with random collision-free names and explicit names" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Random.Fixed,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockTools(false, false),
+    } {
+        let first = cmd_add("/repos/app.git/main", .None, AddOptions { detach: true, print_path: true })?
+        let .Some(first_path) = first.cd_target else {
+            assert false
+            return
+        }
+        assert first_path.starts_with("/repos/app.git/")
+        assert first.stdout == [first_path.clone()]
+        assert std.sys.Fs.exists(first_path)?
+
+        // Calling again with the same Fixed random stream must avoid colliding with `first_path`.
+        let second = cmd_add("/repos/app.git/main", .None, AddOptions { detach: true, print_path: true })?
+        let .Some(second_path) = second.cd_target else {
+            assert false
+            return
+        }
+        assert second_path != first_path
+        assert std.sys.Fs.exists(second_path)?
+
+        let named = cmd_add("/repos/app.git/main", .Some("spike"), AddOptions { detach: true, print_path: true })?
+        assert named.cd_target == .Some("/repos/app.git/spike")
+    }
+}
+
+test "cmd_add --move stashes from current worktree, applies to new worktree, and rejects clean or bare root" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Random.Fixed,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockTools(false, false),
+    } {
+        assert (try cmd_add(
+            "/repos/app.git/main",
+            .Some("feat"),
+            AddOptions { existing: true, move_changes: true },
+        )) is .Err(.InvalidArgument)
+
+        assert (try cmd_add(
+            "/repos/app.git",
+            .Some("feat"),
+            AddOptions { move_changes: true },
+        )) is .Err(.InvalidArgument)
+
+        // Clean worktree fails with no uncommitted changes to move.
+        let clean_res: Result<Output, Error> = try cmd_add(
+            "/repos/app.git/main",
+            .Some("feat"),
+            AddOptions { move_changes: true },
+        )
+        assert clean_res is .Err(.InvalidArgument { .. })
+    }
+
+    // Dirty worktree moves changes into the new worktree.
+    provide {
+        std.sys.MemFs,
+        std.sys.Random.Fixed,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
+        MockTools(false, false),
+    } {
+        let out = cmd_add(
+            "/repos/app.git/main",
+            .Some("moved-work"),
+            AddOptions { move_changes: true, print_path: true },
+        )?
+        assert out.cd_target == .Some("/repos/app.git/moved-work")
+        assert out.stdout == ["/repos/app.git/moved-work"]
+        assert std.sys.Fs.read_text("/repos/app.git/main/.mock-stash")? == "pushed"
+        assert std.sys.Fs.read_text("/repos/app.git/moved-work/.mock-stash")? == "applied+dropped"
+        assert out.notes == ["Moved uncommitted changes from /repos/app.git/main"]
+    }
+}
+
+test "cmd_add --existing dash-joins slashed remote branches, tracks remotes, and rejects missing branches" {
+    provide {
+        std.sys.MemFs,
+        std.sys.Random.Fixed,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockTools(false, false),
+    } {
+        let remote_out = cmd_add(
+            "/repos/app.git/main",
+            .Some("feature/review-pr"),
+            AddOptions { existing: true, print_path: true },
+        )?
+        assert remote_out.cd_target == .Some("/repos/app.git/feature-review-pr")
+        assert remote_out.stdout == ["/repos/app.git/feature-review-pr"]
+        assert std.sys.Fs.read_text("/repos/app.git/feature-review-pr/.mock-kind")? == "track:quiet"
+
+        let local_out = cmd_add(
+            "/repos/app.git/main",
+            .Some("feature/draft"),
+            AddOptions { existing: true, print_path: false },
+        )?
+        assert local_out.cd_target == .Some("/repos/app.git/feature-draft")
+        assert std.sys.Fs.read_text("/repos/app.git/feature-draft/.mock-kind")? == "add:interactive"
+
+        let custom_dir = cmd_add(
+            "/repos/app.git/main",
+            .Some("pr-42"),
+            AddOptions { existing: true, branch: .Some("feature/review-pr"), print_path: true },
+        )?
+        assert custom_dir.cd_target == .Some("/repos/app.git/pr-42")
+        assert std.sys.Fs.read_text("/repos/app.git/pr-42/.mock-kind")? == "track:quiet"
+
+        let missing: Result<Output, Error> = try cmd_add(
+            "/repos/app.git/main",
+            .Some("does-not-exist"),
+            AddOptions { existing: true },
+        )
+        assert missing is .Err(.InvalidArgument { .. })
+        if missing is .Err(err) {
+            assert format_error(err).contains("not found locally or on origin")
+        }
+    }
+}
+
+test "cmd_branch creates branch inside worktree and refuses bare root or bad name" {
+    provide {
+        std.sys.MemFs,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+    } {
+        let root_err: Result<Output, Error> = try cmd_branch("/repos/app.git", "feature/new")
+        assert root_err is .Err(.InvalidArgument)
+
+        let bad_name: Result<Output, Error> = try cmd_branch("/repos/app.git/login", "--bad")
+        assert bad_name is .Err(.InvalidArgument)
+
+        let ok = cmd_branch("/repos/app.git/login", "feature/named")?
+        assert ok.notes == ["Switched to new branch feature/named"]
+    }
+}
+
+test "cmd_branches lists unchecked-out local and remote branches as text and json" {
+    provide {
+        std.sys.MemFs,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+    } {
+        let text_out = cmd_branches("/repos/app.git/main", BranchesOptions {})?
+        assert text_out.stdout == ["feature/draft", "feature/review-pr  (remote)"]
+
+        let json_out = cmd_branches("/repos/app.git/main", BranchesOptions { json: true, fetch: true })?
+        assert json_out.stdout.len() == 1
+        let decoded = std.json.decode<BranchList>(json_out.stdout[0])?
+        assert decoded == BranchList {
+            local: ["feature/draft"],
+            remote: ["feature/review-pr"],
+        }
     }
 }
 
@@ -248,6 +472,34 @@ test "cmd_remove refuses current or locked worktree and deletes branch with flag
         )?
         assert ok.notes.len() == 2
         assert ok.notes[1].contains("feature/login")
+    }
+
+    provide {
+        std.sys.MemFs,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
+        MockPicker(.None),
+    } {
+        let dirty_err: Result<Output, Error> = try cmd_remove(
+            "/repos/app.git/main",
+            .Some("login"),
+            RemoveOptions {},
+        )
+        assert dirty_err is .Err(.DirtyWorktree)
+
+        let forced = cmd_remove(
+            "/repos/app.git/main",
+            .Some("login"),
+            RemoveOptions { force: true },
+        )?
+        assert forced.notes.len() == 1
+
+        // Prunable worktrees skip the dirty check even when `is_clean` is false.
+        let prunable_ok = cmd_remove(
+            "/repos/app.git/main",
+            .Some("old"),
+            RemoveOptions {},
+        )?
+        assert prunable_ok.notes.len() == 1
     }
 }
 

@@ -22,6 +22,20 @@ test "build_worktree_add_args uses -b not -B and includes --" {
 
     let existing_wt = build_worktree_add_args("/r/feat", "fix/bug", true, .None)
     assert existing_wt == ["worktree", "add", "--", "/r/feat", "fix/bug"]
+
+    let detached_wt = build_worktree_add_detached_args("/r/swift-zephyr", .Some("origin/main"))
+    assert detached_wt == ["worktree", "add", "--detach", "--", "/r/swift-zephyr", "origin/main"]
+
+    let detached_head = build_worktree_add_detached_args("/r/swift-zephyr", .None)
+    assert detached_head == ["worktree", "add", "--detach", "--", "/r/swift-zephyr"]
+
+    let tracked_wt = build_worktree_add_track_args("/r/feature-pr", "feature/pr", "origin/feature/pr")
+    assert tracked_wt == ["worktree", "add", "--track", "-b", "feature/pr", "--", "/r/feature-pr", "origin/feature/pr"]
+
+    assert build_switch_new_branch_args("feature/named") == ["switch", "-c", "feature/named"]
+    assert build_stash_push_args("sap: move to feat") == ["stash", "push", "--include-untracked", "-m", "sap: move to feat"]
+    assert build_stash_apply_args("stash@{0}") == ["stash", "apply", "--index", "stash@{0}"]
+    assert build_stash_drop_args("stash@{0}") == ["stash", "drop", "stash@{0}"]
 }
 
 test "build_orphan_and_locked_args support slashed branch names" {
@@ -84,5 +98,48 @@ test "Git.Live.main_branch prefers origin/HEAD and falls back to origin/main the
         if res is .Err(err) {
             assert format_error(err).contains("git remote set-head origin --auto")
         }
+    }
+}
+
+priv layer BranchProc: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args.contains("for-each-ref") && cmd.args.contains("refs/heads/") {
+            assert cmd.args.contains("--format=%(refname:lstrip=2)")
+            return std.sys.Output {
+                status: .Code { code: 0 },
+                stdout: "main\nv1\nfeature/pr\n",
+                stderr: "",
+            }
+        }
+        if cmd.args.contains("for-each-ref") && cmd.args.contains("refs/remotes/origin/") {
+            assert cmd.args.contains("--format=%(refname:lstrip=3)")
+            return std.sys.Output {
+                status: .Code { code: 0 },
+                stdout: "HEAD\nmain\nv1\nfeature/remote\n",
+                stderr: "",
+            }
+        }
+        if cmd.args.contains("show-ref") && cmd.args.contains("--verify") {
+            if cmd.args.contains("refs/heads/main") {
+                return std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+            }
+            return std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" }
+        }
+        std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "unexpected command" }
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/sap" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+test "Git.Live branch listing uses unambiguous lstrip format and ref_exists uses show-ref --verify" {
+    provide { BranchProc, Git.Live } {
+        assert Git.list_local_branches("/repo")? == ["main", "v1", "feature/pr"]
+        assert Git.list_remote_branches("/repo")? == ["main", "v1", "feature/remote"]
+        assert Git.ref_exists("/repo", "refs/heads/main")
+        assert !Git.ref_exists("/repo", "refs/heads/main~1")
     }
 }

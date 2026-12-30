@@ -90,3 +90,34 @@ pub fn run_interactive(move spec: CommandSpec) needs { std.sys.Process } fails {
         },
     }
 }
+
+/// Runs a command with stdout suppressed (`.Null`) and stderr inherited, preserving
+/// diagnostics without polluting stdout when machine-readable output (`-p`/`--json`) is active.
+pub fn run_stderr_only(move spec: CommandSpec) needs { std.sys.Process } fails { Error } {
+    let label = command_label(spec)
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit,
+        stdout: .Null,
+        stderr: .Inherit,
+        own_group: false,
+        reset_sigpipe: true,
+    }
+
+    let status = try {
+        let child = std.sys.spawn_io(to_sys_command(move spec), opts)?
+        child.wait()?
+    } catch {
+        std.sys.IoError { kind, path } => fail .CommandFailed {
+            command: label,
+            detail: "${kind} (${path})",
+        },
+    }
+
+    match status {
+        .Code { code: 0 } => (),
+        other => fail .CommandFailed {
+            command: label,
+            detail: format_exit_detail(other),
+        },
+    }
+}
