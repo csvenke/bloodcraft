@@ -2,5 +2,5 @@
   "apps/dev": "0.1.2",
   "apps/llm": "0.1.2",
   "apps/run": "0.1.3",
-  "apps/sap": "0.1.4"
+  "apps/sap": "0.1.5"
 }
