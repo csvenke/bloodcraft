@@ -6,6 +6,9 @@ pub fn runner_icon(kind: RunnerKind) -> str {
         .Dotnet => "",
         .Make => "",
         .Just => "",
+        .Blood => "",
+        .Elixir => "",
+        .Nix => "",
     }
 }
 

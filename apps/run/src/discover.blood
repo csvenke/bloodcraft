@@ -6,6 +6,9 @@ pub fn discover_tasks(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
     std.Vec.append_move(mut tasks, discover_dotnet(root))
     std.Vec.append_move(mut tasks, discover_make(root))
     std.Vec.append_move(mut tasks, discover_just(root))
+    std.Vec.append_move(mut tasks, discover_blood(root))
+    std.Vec.append_move(mut tasks, discover_elixir(root))
+    std.Vec.append_move(mut tasks, discover_nix(root))
     tasks
 }
 

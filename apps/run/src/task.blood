@@ -6,6 +6,9 @@ pub enum RunnerKind {
     Dotnet,
     Make,
     Just,
+    Blood,
+    Elixir,
+    Nix,
 }
 
 @derive(Eq, Show)

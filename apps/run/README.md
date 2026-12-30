@@ -25,5 +25,8 @@ run -l           # list all discovered commands
 | .NET | `*.csproj` (recursive, skips `bin`/`obj`/`node_modules`/hidden) | `dotnet run --project <dir>`, `dotnet watch --project <dir>` |
 | Make | `GNUmakefile` / `makefile` / `Makefile` | `make <target>` |
 | Just | `justfile` / `Justfile` / `.justfile` | `just <recipe>` |
+| Blood | `workspace.blood` / `package.blood` | `blood test`, `blood check`, `blood lint`, `blood build`, `blood bench`, `blood run` |
+| Elixir | `mix.exs` | `mix <alias>`, `mix test`, `mix compile`, `mix format --check-formatted`, `mix phx.server` |
+| Nix | `flake.nix` & `nix/scripts/*.nix` | `nix run .#<app>`, `nix flake check`, `nix build`, `nix develop` |
 
 Each runner is automatically enabled when its corresponding tool is available on `PATH`.
