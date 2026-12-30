@@ -1,0 +1,8 @@
+/// Shared git repository primitives for bloodworks apps.
+Package {
+    name: "git"
+    src: "src"
+    deps: [
+        Dep { name: "process" }
+    ]
+}

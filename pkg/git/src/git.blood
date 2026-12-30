@@ -1,0 +1,90 @@
+namespace git
+
+@derive(Eq, Show)
+pub enum Error {
+    NotInRepo,
+    CommandFailed { command: str, detail: str },
+}
+
+priv fn git_in(dir: str, move args: Vec<str>) -> process.CommandSpec {
+    let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
+    process.CommandSpec { program: "git", args, cwd }
+}
+
+priv fn capture(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    try { process.run_capture(git_in(dir, move args))? } catch {
+        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+    }
+}
+
+priv fn strip_prefix(s: str, prefix: str) -> Option<str> {
+    if !s.starts_with(prefix) {
+        return .None
+    }
+    .Some(s[prefix.len()..s.len()].clone())
+}
+
+/// Strips `origin/` (or any leading `refs/remotes/origin/`) from a symbolic ref output.
+pub fn parse_main_branch(raw: str) -> str fails { Error } {
+    let trimmed = raw.trim()
+    let stripped = strip_prefix(trimmed, "refs/remotes/origin/")
+        ?? strip_prefix(trimmed, "origin/")
+        ?? trimmed
+    if stripped.is_empty() || stripped == "HEAD" {
+        fail .CommandFailed {
+            command: "git rev-parse",
+            detail: "could not determine default branch from origin/HEAD",
+        }
+    }
+    stripped
+}
+
+/// Resolves the absolute `--git-common-dir` path for the repository containing `cwd`.
+/// Any failure from `git rev-parse` is mapped to `Error.NotInRepo`.
+pub fn common_dir(cwd: str) -> str needs { std.sys.Process } fails { Error } {
+    try { capture(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])? } catch {
+        Error.CommandFailed { .. } => fail .NotInRepo,
+        err => fail err,
+    }
+}
+
+/// Returns the current checked-out branch name (empty string when detached).
+pub fn current_branch(dir: str) -> str needs { std.sys.Process } fails { Error } {
+    capture(dir, ["branch", "--show-current"])?
+}
+
+/// Resolves the repository's default branch name (without `origin/` prefix),
+/// checking `refs/remotes/origin/HEAD` first and falling back to `main` or `master`.
+pub fn default_branch(dir: str) -> str needs { std.sys.Process } fails { Error } {
+    let head_res: Result<str, Error> = try {
+        let raw = capture(dir, ["rev-parse", "--abbrev-ref", "refs/remotes/origin/HEAD"])?
+        parse_main_branch(raw)?
+    }
+    if head_res is .Ok(branch) {
+        return branch
+    }
+
+    let fallbacks: [str; 2] = ["main", "master"]
+    for candidate in fallbacks {
+        let verify_res: Result<str, Error> = try capture(dir, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/${candidate}",
+        ])
+        if verify_res.is_ok() {
+            return candidate.clone()
+        }
+    }
+
+    fail .CommandFailed {
+        command: "git rev-parse",
+        detail: "could not determine default branch from origin/HEAD (run 'git remote set-head origin --auto')",
+    }
+}
+
+/// Returns `true` when `git status --porcelain` produces no output.
+pub fn is_clean(dir: str) -> bool needs { std.sys.Process } fails { Error } {
+    let status = capture(dir, ["status", "--porcelain"])?
+    status.is_empty()
+}
