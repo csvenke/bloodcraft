@@ -1,0 +1,96 @@
+namespace clot
+
+@derive(Copy, Eq, Show)
+pub enum Signal {
+    Term,
+    Kill,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SignalResult {
+    Signaled,
+    AlreadyExited,
+}
+
+pub fn signal_number(sig: Signal) -> i32 {
+    match sig {
+        .Term => std.os.SIGTERM,
+        .Kill => 9i32,
+    }
+}
+
+pub fn signal_label(sig: Signal) -> str {
+    match sig {
+        .Term => "SIGTERM",
+        .Kill => "SIGKILL",
+    }
+}
+
+@derive(Eq, Show)
+pub struct Listener {
+    pub port: u16,
+    pub addr: str,
+    pub pid: u32,
+    pub uid: Option<u32> = .None,
+    pub name: str,
+    pub cmdline: str = "",
+    pub cwd: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+pub struct ScanReport {
+    pub listeners: Vec<Listener> = [],
+    pub hidden_ports: Vec<u16> = [],
+}
+
+@derive(Copy, Eq)
+pub struct Options {
+    pub force: bool = false,
+    pub list: bool = false,
+    pub print_pid: bool = false,
+    pub all: bool = false,
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Lines { lines: Vec<str>, errors: Vec<str> = [] },
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+    InvalidPort { raw: str },
+    NoListeners,
+    PortNotFound { port: u16 },
+    PortHidden { port: u16 },
+    Cancelled,
+    PermissionDenied { pid: u32 },
+    SignalFailed { pid: u32, detail: str },
+}
+
+pub fn parse_port(raw: str) -> u16 fails { Error } {
+    let trimmed = raw.trim()
+    let digits = if trimmed.starts_with(":") {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    if digits.is_empty() {
+        fail .InvalidPort { raw: raw.clone() }
+    }
+    let val = try { std.num.parse_u64(digits)? } catch {
+        _ => fail .InvalidPort { raw: raw.clone() },
+    }
+    if val == 0 || val > 65535 {
+        fail .InvalidPort { raw: raw.clone() }
+    }
+    val.to_u16()
+}
+
+pub fn parse_ports(raw_ports: [str]) -> Vec<u16> fails { Error } {
+    let out: Vec<u16> = Vec.with_capacity(raw_ports.len())
+    for raw in raw_ports {
+        out.push(parse_port(raw)?)
+    }
+    out
+}

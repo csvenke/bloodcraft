@@ -9,6 +9,19 @@
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
   "packages": {
+    "apps/clot": {
+      "component": "clot",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "package.blood"
+        },
+        {
+          "type": "generic",
+          "path": "src/main.blood"
+        }
+      ]
+    },
     "apps/dev": {
       "component": "dev",
       "extra-files": [

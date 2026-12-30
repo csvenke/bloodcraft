@@ -1,0 +1,128 @@
+namespace clot
+
+test "parse_hex_u16 decodes 4-digit hex ports" {
+    assert parse_hex_u16("0BB8") == .Some(3000u16)
+    assert parse_hex_u16("0050") == .Some(80u16)
+    assert parse_hex_u16("FFFF") == .Some(65535u16)
+    assert parse_hex_u16("0000") == .Some(0u16)
+    assert parse_hex_u16("0bb8") == .Some(3000u16)
+    assert parse_hex_u16("BB8").is_none()
+    assert parse_hex_u16("0GG8").is_none()
+}
+
+test "parse_ipv4_hex decodes little-endian hex addresses" {
+    assert parse_ipv4_hex("00000000") == .Some("0.0.0.0")
+    assert parse_ipv4_hex("0100007F") == .Some("127.0.0.1")
+    assert parse_ipv4_hex("0A00A8C0") == .Some("192.168.0.10")
+    assert parse_ipv4_hex("0100007").is_none()
+    assert parse_ipv4_hex("ZZZZZZZZ").is_none()
+}
+
+test "parse_ipv6_hex decodes wildcard, loopback, mapped, and general addresses" {
+    assert parse_ipv6_hex("00000000000000000000000000000000") == .Some("::")
+    assert parse_ipv6_hex("00000000000000000000000001000000") == .Some("::1")
+    assert parse_ipv6_hex("0000000000000000FFFF00000100007F") == .Some("::ffff:127.0.0.1")
+    assert parse_ipv6_hex("000080FE000000000000000001000000") == .Some("fe80:0:0:0:0:0:0:1")
+    assert parse_ipv6_hex("short").is_none()
+}
+
+test "parse_proc_net_tcp filters to LISTEN sockets with valid inodes" {
+    let sample = """
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 42100 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1000        0 42101 1 0000000000000000 100 0 0 10 0
+   2: 00000000:1388 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 0 1 0000000000000000 100 0 0 10 0
+   3: 00000000:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 99001 1 0000000000000000 100 0 0 10 0
+"""
+    let entries = parse_proc_net_tcp(sample, false)
+    assert entries.len() == 2
+    assert entries[0] == SocketEntry { port: 3000u16, addr: "127.0.0.1", inode: 42100u64 }
+    assert entries[1] == SocketEntry { port: 5173u16, addr: "0.0.0.0", inode: 99001u64 }
+}
+
+test "parse_socket_inode extracts socket inode" {
+    assert parse_socket_inode("socket:[42100]") == .Some(42100u64)
+    assert parse_socket_inode("pipe:[12345]").is_none()
+    assert parse_socket_inode("socket:[0]").is_none()
+    assert parse_socket_inode("socket:[]").is_none()
+    assert parse_socket_inode("/dev/null").is_none()
+}
+
+test "parse_uid_from_status reads real uid" {
+    let status = "Name:\tnode\nState:\tS (sleeping)\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\n"
+    assert parse_uid_from_status(status) == .Some(1000u32)
+    assert parse_uid_from_status("Name:\tnode\n").is_none()
+}
+
+test "parse_cmdline joins nul-separated args and strips control bytes" {
+    let raw: [u8; 19] = [
+        'n', 'o', 'd', 'e', 0u8,
+        's', 'e', 'r', 'v', 'e', 'r', '.', 'j', 's', 0u8,
+        '-', '-', 'w', 0u8,
+    ]
+    assert parse_cmdline(raw) == "node server.js --w"
+    assert parse_cmdline(b"") == ""
+
+    // ESC (27) and DEL (127) are replaced with spaces
+    let esc: [u8; 8] = ['a', 27u8, '[', '3', '1', 'm', 127u8, 'b']
+    assert parse_cmdline(esc) == "a [31m b"
+    assert sanitize_text("node\n\t") == "node"
+}
+
+test "parse_pid_name accepts positive numeric names only" {
+    assert parse_pid_name("1234") == .Some(1234u32)
+    assert parse_pid_name("0").is_none()
+    assert parse_pid_name("self").is_none()
+    assert parse_pid_name("12a").is_none()
+    assert parse_pid_name("").is_none()
+}
+
+test "parse_port accepts plain or colon-prefixed valid ports" {
+    assert parse_port("3000")? == 3000u16
+    assert parse_port(":5173")? == 5173u16
+    assert parse_port(" 8080 ")? == 8080u16
+    assert (try parse_port("0")) is .Err(.InvalidPort)
+    assert (try parse_port("65536")) is .Err(.InvalidPort)
+    assert (try parse_port("abc")) is .Err(.InvalidPort)
+    assert (try parse_port(":")) is .Err(.InvalidPort)
+}
+
+priv fn to_hex_4(v: u16) -> str {
+    let digits = b"0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(4)
+    out.push_byte(digits[((v / 4096u16) % 16u16).to_u64()])
+    out.push_byte(digits[((v / 256u16) % 16u16).to_u64()])
+    out.push_byte(digits[((v / 16u16) % 16u16).to_u64()])
+    out.push_byte(digits[(v % 16u16).to_u64()])
+    out.to_str() ?? "0000"
+}
+
+priv fn to_hex_2(v: u8) -> str {
+    let digits = b"0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(2)
+    out.push_byte(digits[(v / 16u8).to_u64()])
+    out.push_byte(digits[(v % 16u8).to_u64()])
+    out.to_str() ?? "00"
+}
+
+test "property: parse_hex_u16 round-trips any u16"(_seed: u64, mut t: std.Tape) {
+    let port = t.pick(65536).to_u16()
+    assert parse_hex_u16(to_hex_4(port)) == .Some(port)
+}
+
+test "property: parse_ipv4_hex round-trips any IPv4 octets"(_seed: u64, mut t: std.Tape) {
+    let a = t.pick(256).to_u8()
+    let b = t.pick(256).to_u8()
+    let c = t.pick(256).to_u8()
+    let d = t.pick(256).to_u8()
+    // Little-endian order in /proc/net/tcp: d, c, b, a
+    let hex = "${to_hex_2(d)}${to_hex_2(c)}${to_hex_2(b)}${to_hex_2(a)}"
+    assert parse_ipv4_hex(hex) == .Some("${a}.${b}.${c}.${d}")
+}
+
+test "property: parse_port round-trips valid ports"(_seed: u64, mut t: std.Tape) {
+    let port = (t.pick(65535) + 1).to_u16()
+    let with_colon = t.pick(2) == 1
+    let raw = if with_colon { ":${port}" } else { "${port}" }
+    assert parse_port(raw)? == port
+}

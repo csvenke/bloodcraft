@@ -1,0 +1,255 @@
+namespace clot
+
+@derive(Copy, Eq, Show)
+priv struct SentSignal {
+    pid: u32,
+    sig: Signal,
+}
+
+priv struct RecordedSignals {
+    sent: Vec<SentSignal> = [],
+}
+
+priv fn sample_report() -> ScanReport {
+    ScanReport {
+        listeners: [
+            Listener {
+                port: 3000u16,
+                addr: "127.0.0.1",
+                pid: 1001u32,
+                uid: .Some(1000u32),
+                name: "node",
+                cmdline: "node server.js",
+                cwd: .Some("/home/chsv/repos/web"),
+            },
+            Listener {
+                port: 5000u16,
+                addr: "0.0.0.0",
+                pid: 2002u32,
+                uid: .Some(1000u32),
+                name: "dotnet",
+                cmdline: "dotnet run",
+                cwd: .Some("/home/chsv/repos/api"),
+            },
+            Listener {
+                port: 5001u16,
+                addr: "0.0.0.0",
+                pid: 2002u32,
+                uid: .Some(1000u32),
+                name: "dotnet",
+                cmdline: "dotnet run",
+                cwd: .Some("/home/chsv/repos/api"),
+            },
+        ],
+        hidden_ports: [22u16],
+    }
+}
+
+priv layer DemoScanner: Scanner {
+    fn scan(_include_all: bool) -> ScanReport fails { Error } {
+        sample_report()
+    }
+}
+
+priv layer EmptyScanner: Scanner {
+    fn scan(_include_all: bool) -> ScanReport fails { Error } {
+        ScanReport {}
+    }
+}
+
+priv layer PickFirst: Picker {
+    fn pick(listeners: [Listener], _home: Option<str>) -> Option<Listener> fails { Error } {
+        if listeners.len() > 0 {
+            .Some(listeners[0].clone())
+        } else {
+            .None
+        }
+    }
+}
+
+priv layer PickCancel: Picker {
+    fn pick(_listeners: [Listener], _home: Option<str>) -> Option<Listener> fails { Error } {
+        .None
+    }
+}
+
+priv layer RecordingSignaler(
+    log: std.sync.Shared<std.sync.Mutex<RecordedSignals>>,
+): Signaler {
+    fn send(pid: u32, sig: Signal) -> SignalResult fails { Error } {
+        std.sync.Shared.with_mutex(log) { mut rec =>
+            rec.sent.push(SentSignal { pid, sig })
+        }
+        .Signaled
+    }
+}
+
+priv layer ExitedSignaler: Signaler {
+    fn send(_pid: u32, _sig: Signal) -> SignalResult fails { Error } {
+        .AlreadyExited
+    }
+}
+
+priv layer PartialFailSignaler: Signaler {
+    fn send(pid: u32, _sig: Signal) -> SignalResult fails { Error } {
+        if pid == 2002u32 {
+            fail .PermissionDenied { pid }
+        }
+        .Signaled
+    }
+}
+
+priv layer DeniedSignaler: Signaler {
+    fn send(pid: u32, _sig: Signal) -> SignalResult fails { Error } {
+        fail .PermissionDenied { pid }
+    }
+}
+
+priv fn execute_recorded(
+    ports: [u16],
+    options: Options,
+) -> (Outcome, Vec<SentSignal>) fails { Error } {
+    let log = std.sync.Shared.new_mutex(RecordedSignals {})
+    defer std.sync.Shared.release_mutex(move log)
+
+    let out = provide { DemoScanner, PickFirst, RecordingSignaler(log) } {
+        execute(ports, options, .Some("/home/chsv"))?
+    }
+
+    let rec = std.sync.Shared.with_mutex(log) { mut r =>
+        std.mem.replace(mut r, RecordedSignals {})
+    }
+    (out, rec.sent)
+}
+
+test "cli parses flags and positional ports" {
+    let c1 = cli.parse_spec<Cli>(clot_spec(), ["-f", "3000", "5173"])?
+    assert c1.force
+    assert !c1.list
+    assert !c1.print_pid
+    assert !c1.all
+    assert c1.ports == ["3000", "5173"]
+
+    let c2 = cli.parse_spec<Cli>(clot_spec(), ["-p", "-a"])?
+    assert c2.print_pid
+    assert c2.all
+    assert c2.ports.is_empty()
+
+    let c3 = cli.parse_spec<Cli>(clot_spec(), ["-l"])?
+    assert c3.list
+
+    let c4 = cli.parse_spec<Cli>(clot_spec(), ["-v"])?
+    assert c4.version
+}
+
+test "execute interactive mode signals picked listener with SIGTERM" {
+    let (out, sent) = execute_recorded([], Options {})?
+    assert sent == [SentSignal { pid: 1001u32, sig: .Term }]
+    assert out == .Lines { lines: ["clotted node (pid 1001) on :3000 with SIGTERM"] }
+}
+
+test "execute with force sends SIGKILL" {
+    let (out, sent) = execute_recorded([], Options { force: true })?
+    assert sent == [SentSignal { pid: 1001u32, sig: .Kill }]
+    assert out == .Lines { lines: ["clotted node (pid 1001) on :3000 with SIGKILL"] }
+}
+
+test "execute with print_pid outputs pid without signaling" {
+    let (out, sent) = execute_recorded([], Options { print_pid: true })?
+    assert sent.is_empty()
+    assert out == .Lines { lines: ["1001"] }
+}
+
+test "execute with list outputs formatted table without signaling" {
+    let (out, sent) = execute_recorded([], Options { list: true })?
+    assert sent.is_empty()
+    match out {
+        .Lines { lines, errors } => {
+            assert lines.len() == 3
+            assert errors.is_empty()
+        },
+    }
+}
+
+test "execute with list and no listeners returns empty lines without error" {
+    provide { EmptyScanner, PickFirst, DeniedSignaler } {
+        let out = execute([], Options { list: true }, .None)?
+        assert out == .Lines { lines: [] }
+    }
+}
+
+test "execute with duplicate ports deduplicates list output" {
+    let (out, sent) = execute_recorded([3000u16, 3000u16], Options { list: true })?
+    assert sent.is_empty()
+    match out {
+        .Lines { lines, errors } => {
+            assert lines.len() == 1
+            assert errors.is_empty()
+        },
+    }
+}
+
+test "execute with direct ports signals once per unique pid" {
+    let (out, sent) = execute_recorded([5000u16, 5001u16], Options {})?
+    assert sent == [SentSignal { pid: 2002u32, sig: .Term }]
+    assert out == .Lines { lines: ["clotted dotnet (pid 2002) on :5000 with SIGTERM"] }
+}
+
+test "execute with direct port and print_pid outputs pid" {
+    let (out, sent) = execute_recorded([3000u16], Options { print_pid: true })?
+    assert sent.is_empty()
+    assert out == .Lines { lines: ["1001"] }
+}
+
+test "execute preserves earlier kills when a later pid fails" {
+    provide { DemoScanner, PickFirst, PartialFailSignaler } {
+        let out = execute([3000u16, 5000u16], Options {}, .None)?
+        assert out == .Lines {
+            lines: ["clotted node (pid 1001) on :3000 with SIGTERM"],
+            errors: ["permission denied signaling pid 2002"],
+        }
+    }
+}
+
+test "execute treats AlreadyExited as non-fatal" {
+    provide { DemoScanner, PickFirst, ExitedSignaler } {
+        let out = execute([3000u16], Options {}, .None)?
+        assert out == .Lines {
+            lines: ["pid 1001 (node) on :3000 already exited"],
+        }
+    }
+}
+
+test "execute fails with PortHidden for unreadable listening port" {
+    let res = try execute_recorded([22u16], Options {})
+    assert res == .Err(.PortHidden { port: 22u16 })
+}
+
+test "execute fails with PortNotFound for unknown port" {
+    let res = try execute_recorded([9999u16], Options {})
+    assert res == .Err(.PortNotFound { port: 9999u16 })
+}
+
+test "execute fails with NoListeners when none found" {
+    provide { EmptyScanner, PickFirst, DeniedSignaler } {
+        let res = try execute([], Options {}, .None)
+        assert res == .Err(.NoListeners)
+    }
+}
+
+test "execute fails with Cancelled when picker returns None" {
+    provide { DemoScanner, PickCancel, DeniedSignaler } {
+        let res = try execute([], Options {}, .None)
+        assert res == .Err(.Cancelled)
+    }
+}
+
+test "format_error produces clear messages" {
+    assert format_error(.NoListeners) == "no listening TCP ports found"
+    assert format_error(.Cancelled) == "no port selected"
+    assert format_error(.InvalidPort { raw: "abc" }) == "invalid port: abc"
+    assert format_error(.PortNotFound { port: 3000u16 }) == "no process listening on port 3000"
+    assert format_error(.PortHidden { port: 22u16 }) == "port 22 is listening, but its process is not readable (try sudo)"
+    assert format_error(.PermissionDenied { pid: 42u32 }) == "permission denied signaling pid 42"
+    assert format_error(.SignalFailed { pid: 42u32, detail: "gone" }) == "failed to signal pid 42: gone"
+}

@@ -1,0 +1,33 @@
+namespace clot
+
+pub service Picker {
+    fn pick(listeners: [Listener], home: Option<str>) -> Option<Listener> fails { Error }
+}
+
+pub layer Picker.Live: Picker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick(listeners: [Listener], home: Option<str>) -> Option<Listener> fails { Error } {
+        let items = [
+            picker.Item {
+                label: picker_label(l),
+                detail: picker_detail(l, home),
+                icon: "󰌗",
+            }
+            for l in listeners
+        ]
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Clot", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(listeners[idx].clone()),
+            .None => .None,
+        }
+    }
+}

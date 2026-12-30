@@ -1,0 +1,49 @@
+namespace clot
+
+test "shorten_home replaces home prefix with tilde" {
+    assert shorten_home("/home/chsv/repos/bloodworks", .Some("/home/chsv")) == "~/repos/bloodworks"
+    assert shorten_home("/home/chsv/repos/bloodworks", .Some("/home/chsv/")) == "~/repos/bloodworks"
+    assert shorten_home("/home/chsv", .Some("/home/chsv")) == "~"
+    assert shorten_home("/home/chsv2/app", .Some("/home/chsv")) == "/home/chsv2/app"
+    assert shorten_home("/var/www", .Some("/home/chsv")) == "/var/www"
+    assert shorten_home("/home/chsv/app", .None) == "/home/chsv/app"
+}
+
+test "dedupe_and_sort sorts by port and merges dual-stack entries" {
+    let input: Vec<Listener> = [
+        Listener { port: 8080u16, addr: "127.0.0.1", pid: 200u32, name: "dotnet" },
+        Listener { port: 3000u16, addr: "::", pid: 100u32, name: "node", cmdline: "node server.js" },
+        Listener { port: 3000u16, addr: "0.0.0.0", pid: 100u32, name: "node", cmdline: "node server.js" },
+    ]
+    let out = dedupe_and_sort(move input)
+    assert out.len() == 2
+    assert out[0].port == 3000u16
+    assert out[0].pid == 100u32
+    assert out[0].addr == "*"
+    assert out[1].port == 8080u16
+    assert out[1].pid == 200u32
+}
+
+test "picker_label and picker_detail format listener info" {
+    let l = Listener {
+        port: 3000u16,
+        addr: "127.0.0.1",
+        pid: 1234u32,
+        name: "node",
+        cmdline: "node server.js",
+        cwd: .Some("/home/chsv/repos/app"),
+    }
+    assert picker_label(l) == ":3000  node (1234)"
+    assert picker_detail(l, .Some("/home/chsv")) == "~/repos/app — node server.js"
+}
+
+test "format_list_lines aligns columns" {
+    let listeners = [
+        Listener { port: 80u16, addr: "0.0.0.0", pid: 42u32, name: "caddy", cwd: .Some("/srv") },
+        Listener { port: 5173u16, addr: "127.0.0.1", pid: 12345u32, name: "vite", cmdline: "vite --port 5173" },
+    ]
+    let lines = format_list_lines(listeners, .None)
+    assert lines.len() == 2
+    assert lines[0] == ":80    42     caddy  /srv"
+    assert lines[1] == ":5173  12345  vite   vite --port 5173"
+}
