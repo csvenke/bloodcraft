@@ -1,0 +1,133 @@
+namespace process
+
+priv struct FakeProcState {
+    next_output: std.sys.Output = std.sys.Output {
+        status: .Code { code: 0 },
+        stdout: "",
+        stderr: "",
+    },
+    fail_io: bool = false,
+    recorded_cwd: str = "",
+}
+
+priv layer FakeProcess(state: std.sync.Shared<std.sync.Mutex<FakeProcState>>): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let (should_fail, out) = std.sync.Shared.with_mutex(state) { mut s =>
+            s.recorded_cwd = cmd.cwd.clone()
+            (s.fail_io, s.next_output.clone())
+        }
+        if should_fail {
+            fail std.sys.io(.NotFound, cmd.program)
+        }
+        out
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/test" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+test "command_label includes first arg when present" {
+    let a = CommandSpec { program: "git", args: ["worktree", "list"] }
+    assert command_label(a) == "git worktree"
+
+    let b = CommandSpec { program: "direnv", args: [] }
+    assert command_label(b) == "direnv"
+}
+
+test "format_exit_detail covers all variants" {
+    assert format_exit_detail(.Code { code: 128 }) == "exited with status 128"
+    assert format_exit_detail(.Signal { number: 15 }) == "terminated by signal 15"
+    assert format_exit_detail(.Unknown) == "unknown exit status"
+}
+
+test "run_capture handles cwd forwarding and stdout/stderr/status fallbacks" {
+    let state = std.sync.Shared.new_mutex(FakeProcState {
+        next_output: std.sys.Output {
+            status: .Code { code: 0 },
+            stdout: "  hello world \n",
+            stderr: "",
+        },
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide { FakeProcess(state) } {
+        let raw = run_capture_raw(CommandSpec { program: "git", args: ["status"], cwd: .Some(".") })?
+        assert raw == "  hello world \n"
+        assert std.sync.Shared.with_mutex(state) { s => s.recorded_cwd.clone() } == ""
+
+        let out = run_capture(CommandSpec {
+            program: "git",
+            args: ["status", "--short"],
+            cwd: .Some("/work/repo"),
+        })?
+        assert out == "hello world"
+        assert std.sync.Shared.with_mutex(state) { s => s.recorded_cwd.clone() } == "/work/repo"
+    }
+
+    // Non-zero with stderr omits trailing args from command label.
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.next_output = std.sys.Output {
+            status: .Code { code: 1 },
+            stdout: "",
+            stderr: "permission denied\n",
+        }
+    }
+    provide { FakeProcess(state) } {
+        let res: Result<str, Error> = try run_capture(CommandSpec {
+            program: "gh",
+            args: ["pr", "create", "--body=secret"],
+        })
+        assert res == .Err(.CommandFailed { command: "gh pr", detail: "permission denied" })
+    }
+
+    // Non-zero with empty stderr falls back to stdout.
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.next_output = std.sys.Output {
+            status: .Code { code: 2 },
+            stdout: "nothing to commit\n",
+            stderr: "   ",
+        }
+    }
+    provide { FakeProcess(state) } {
+        let res: Result<str, Error> = try run_capture(CommandSpec {
+            program: "git",
+            args: ["commit"],
+        })
+        assert res == .Err(.CommandFailed { command: "git commit", detail: "nothing to commit" })
+    }
+
+    // Signal termination falls back to exit detail when stderr and stdout are empty.
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.next_output = std.sys.Output {
+            status: .Signal { number: 9 },
+            stdout: "",
+            stderr: "",
+        }
+    }
+    provide { FakeProcess(state) } {
+        let res: Result<str, Error> = try run_capture(CommandSpec {
+            program: "git",
+            args: ["diff"],
+        })
+        assert res == .Err(.CommandFailed { command: "git diff", detail: "terminated by signal 9" })
+    }
+
+    // Spawn failure maps IoError with kind and program path.
+    std.sync.Shared.with_mutex(state) { mut s => s.fail_io = true }
+    provide { FakeProcess(state) } {
+        let res: Result<str, Error> = try run_capture(CommandSpec {
+            program: "missing-bin",
+            args: [],
+        })
+        match res {
+            .Err(.CommandFailed { command, detail }) => {
+                assert command == "missing-bin"
+                assert detail.contains("missing-bin")
+            },
+            .Ok(_) => assert false,
+        }
+    }
+}

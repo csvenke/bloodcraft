@@ -1,0 +1,112 @@
+namespace git
+
+priv struct FakeGitState {
+    outputs: Vec<std.sys.Output> = [],
+    idx: u64 = 0,
+    recorded_args: Vec<Vec<str>> = [],
+    recorded_cwds: Vec<str> = [],
+}
+
+priv layer FakeGitProcess(state: std.sync.Shared<std.sync.Mutex<FakeGitState>>): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.recorded_args.push(cmd.args.clone())
+            s.recorded_cwds.push(cmd.cwd.clone())
+            let i = s.idx
+            s.idx = i + 1
+            if i < s.outputs.len() {
+                s.outputs[i].clone()
+            } else {
+                std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "unexpected call" }
+            }
+        }
+    }
+
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/test" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+priv fn ok_out(stdout: str) -> std.sys.Output {
+    std.sys.Output { status: .Code { code: 0 }, stdout: stdout.clone(), stderr: "" }
+}
+
+priv fn err_out(stderr: str) -> std.sys.Output {
+    std.sys.Output { status: .Code { code: 128 }, stdout: "", stderr: stderr.clone() }
+}
+
+test "parse_main_branch strips origin prefixes and rejects HEAD/empty" {
+    assert parse_main_branch("origin/main\n")? == "main"
+    assert parse_main_branch("refs/remotes/origin/master")? == "master"
+    assert parse_main_branch("origin/release/v1")? == "release/v1"
+    assert parse_main_branch("develop")? == "develop"
+
+    assert (try parse_main_branch("origin/HEAD")) is .Err(.CommandFailed)
+    assert (try parse_main_branch("refs/remotes/origin/HEAD")) is .Err(.CommandFailed)
+    assert (try parse_main_branch("origin/")) is .Err(.CommandFailed)
+    assert (try parse_main_branch("   ")) is .Err(.CommandFailed)
+}
+
+test "common_dir passes --path-format=absolute and maps failures to NotInRepo" {
+    let state = std.sync.Shared.new_mutex(FakeGitState {
+        outputs: [ok_out("/repos/app/.git\n"), err_out("fatal: not a git repository")],
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide { FakeGitProcess(state) } {
+        assert common_dir("/repos/app")? == "/repos/app/.git"
+        assert (try common_dir("/tmp")) == .Err(.NotInRepo)
+    }
+
+    let (args0, cwd0) = std.sync.Shared.with_mutex(state) { s =>
+        (s.recorded_args[0].clone(), s.recorded_cwds[0].clone())
+    }
+    assert args0 == ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    assert cwd0 == "/repos/app"
+}
+
+test "default_branch prefers origin/HEAD, falls back to main then master, and fails cleanly" {
+    let state = std.sync.Shared.new_mutex(FakeGitState {
+        outputs: [
+            ok_out("origin/trunk\n"),
+            err_out("no origin/HEAD"),
+            ok_out("deadbeef\n"),
+            err_out("no origin/HEAD"),
+            err_out("no main"),
+            ok_out("cafebabe\n"),
+            err_out("no origin/HEAD"),
+            err_out("no main"),
+            err_out("no master"),
+        ],
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide { FakeGitProcess(state) } {
+        assert default_branch(".")? == "trunk"
+        assert default_branch(".")? == "main"
+        assert default_branch(".")? == "master"
+        let missing = try default_branch(".")
+        assert missing is .Err(.CommandFailed)
+    }
+}
+
+test "current_branch handles named and detached HEAD, and is_clean checks porcelain output" {
+    let state = std.sync.Shared.new_mutex(FakeGitState {
+        outputs: [
+            ok_out("feature/x\n"),
+            ok_out(""),
+            ok_out(""),
+            ok_out(" M src/main.blood\n"),
+        ],
+    })
+    defer std.sync.Shared.release_mutex(move state)
+
+    provide { FakeGitProcess(state) } {
+        assert current_branch(".")? == "feature/x"
+        assert current_branch(".")? == ""
+        assert is_clean(".")?
+        assert !is_clean(".")?
+    }
+}
