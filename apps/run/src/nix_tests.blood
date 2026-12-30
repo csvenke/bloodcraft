@@ -1,0 +1,67 @@
+namespace run
+
+test "parse_flake_apps handles strings with #, skips system keys, and stops on apps = expr;" {
+    let flake = """
+{
+  outputs = { self, nixpkgs }: {
+    apps = {
+      default = { type = "app"; program = "x"; };
+      x86_64-linux = { lint = { type = "app"; }; };
+      bootstrap = { type = "app"; program = "nixpkgs#hello"; };
+      eject = { type = "app"; program = "e"; };
+    };
+  };
+}
+"""
+    assert parse_flake_apps(flake) == ["bootstrap", "eject"]
+
+    // `apps = someExpr;` must NOT leak keys from later attrsets like `devShells = { ... }`.
+    let non_block = """
+{
+  apps = self.lib.mkApps system;
+  devShells = {
+    ci = pkgs.mkShell {};
+  };
+}
+"""
+    assert parse_flake_apps(non_block).is_empty()
+}
+
+test "discover_nix combines nix/scripts (including symlinks), flake apps, and standard commands" {
+    provide { std.sys.MemFs, AllTools } {
+        std.sys.Fs.make_dir_all("/repo/nix/scripts")?
+        write_file("/repo/flake.nix", "{\n  apps = {\n    lint = { type = \"app\"; };\n    deploy = { type = \"app\"; };\n  };\n}\n")?
+        write_file("/repo/nix/scripts/default.nix", "{}\n")?
+        write_file("/repo/nix/scripts/lint.nix", "{}\n")?
+        write_file("/repo/shared_test.nix", "{}\n")?
+        std.sys.Fs.symlink("/repo/shared_test.nix", "/repo/nix/scripts/test.nix")?
+
+        let tasks = discover_nix("/repo")
+        let cmds = [t.command_line() for t in tasks]
+        assert cmds == [
+            "nix run '.#lint'",
+            "nix run '.#test'",
+            "nix run '.#deploy'",
+            "nix flake check",
+            "nix build",
+            "nix develop",
+        ]
+    }
+
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/repo")?
+        write_file("/repo/flake.nix", "{}\n")?
+        assert discover_nix("/repo").is_empty()
+    }
+}
+
+test "prop: parse_flake_apps emits unique generated names and skips default" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let a = "app_${pick_safe_word(mut t, 8)}"
+    let b = "cmd_${pick_safe_word(mut t, 8)}"
+    let content = "apps = {\n  default = { type = \"app\"; };\n  ${a} = { type = \"app\"; };\n  ${b} = { type = \"app\"; };\n  ${a} = { type = \"app\"; };\n};\n"
+    let got = parse_flake_apps(content)
+    assert got.len() == 2
+    assert got[0] == a
+    assert got[1] == b
+}

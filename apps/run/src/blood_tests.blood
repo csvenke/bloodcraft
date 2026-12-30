@@ -1,0 +1,55 @@
+namespace run
+
+test "has_blood_entry detects uncommented entry fields in multiline and inline manifests" {
+    let app = """
+Package {
+    name: "clot"
+    src: "src"
+    entry: "clot.main"
+}
+"""
+    assert has_blood_entry(app)
+    assert has_blood_entry("Package { name: \"x\", entry : \"x.main\" }\n")
+
+    let lib = """
+Package {
+    name: "picker"
+    // entry: "picker.main"
+    src: "src"
+    doc: "entry: not a field"
+}
+"""
+    assert !has_blood_entry(lib)
+}
+
+test "discover_blood discovers workspace and runnable package commands" {
+    provide { std.sys.MemFs, AllTools } {
+        std.sys.Fs.make_dir_all("/ws")?
+        write_file("/ws/workspace.blood", "Workspace { members: [\"apps/*\"] }\n")?
+
+        let ws_tasks = discover_blood("/ws")
+        assert ws_tasks.len() == 5
+        assert ws_tasks[0].command_line() == "blood test"
+        assert ws_tasks[4].command_line() == "blood bench"
+
+        std.sys.Fs.make_dir_all("/app")?
+        write_file("/app/package.blood", "Package {\n    name: \"demo\"\n    entry: \"demo.main\"\n}\n")?
+
+        let app_tasks = discover_blood("/app")
+        assert app_tasks.len() == 6
+        assert app_tasks[5].command_line() == "blood run"
+    }
+}
+
+test "discover_blood returns empty when tool or manifest is missing" {
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/ws")?
+        write_file("/ws/workspace.blood", "Workspace {}\n")?
+        assert discover_blood("/ws").is_empty()
+    }
+
+    provide { std.sys.MemFs, AllTools } {
+        std.sys.Fs.make_dir_all("/empty")?
+        assert discover_blood("/empty").is_empty()
+    }
+}

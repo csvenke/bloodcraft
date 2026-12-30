@@ -1,0 +1,73 @@
+namespace run
+
+test "parse_mix_aliases extracts atom, quoted, inline, and string-hash alias keys" {
+    let mix_exs = """
+defmodule Demo.MixProject do
+  use Mix.Project
+
+  defp aliases_helper do
+    [ignored: ["noop"]]
+  end
+
+  defp aliases do
+    [
+      setup: ["echo #1", "deps.get"],
+      "ecto.setup": ["ecto.create", "ecto.migrate"],
+      "ecto.reset": [
+        "ecto.drop",
+        "ecto.setup"
+      ],
+      # comment: ["ignored"]
+      test: ["ecto.create --quiet", "test"]
+    ]
+  end
+end
+"""
+    assert parse_mix_aliases(mix_exs) == ["setup", "ecto.setup", "ecto.reset", "test"]
+
+    let inline = "defp aliases, do: [setup: [\"deps.get\"]]\n"
+    assert parse_mix_aliases(inline) == ["setup"]
+}
+
+test "discover_elixir combines aliases, standard tasks, and phoenix detection" {
+    provide { std.sys.MemFs, AllTools } {
+        std.sys.Fs.make_dir_all("/phx")?
+        write_file(
+            "/phx/mix.exs",
+            "defmodule App.MixProject do\n  defp deps, do: [{:phoenix, \"~> 1.7\"}]\n  defp aliases do\n    [\n      setup: [\"deps.get\"],\n      test: [\"test\"]\n    ]\n  end\nend\n",
+        )?
+
+        let tasks = discover_elixir("/phx")
+        let cmds = [t.command_line() for t in tasks]
+        assert cmds == [
+            "mix setup",
+            "mix test",
+            "mix compile",
+            "mix format --check-formatted",
+            "mix phx.server",
+        ]
+
+        // Non-phoenix project with :phoenix_html should NOT add mix phx.server.
+        std.sys.Fs.make_dir_all("/lib")?
+        write_file("/lib/mix.exs", "defmodule Lib.MixProject do\n  defp deps, do: [{:phoenix_html, \"~> 4.0\"}]\nend\n")?
+        let lib_cmds = [t.command_line() for t in discover_elixir("/lib")]
+        assert !lib_cmds.contains("mix phx.server")
+    }
+
+    provide { std.sys.MemFs, NoTools } {
+        std.sys.Fs.make_dir_all("/phx")?
+        write_file("/phx/mix.exs", "defmodule A do end\n")?
+        assert discover_elixir("/phx").is_empty()
+    }
+}
+
+test "prop: parse_mix_aliases emits unique generated names" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let a = "a_${pick_safe_word(mut t, 8)}"
+    let b = "b_${pick_safe_word(mut t, 8)}"
+    let content = "defp aliases do\n  [\n    \"${a}\": [\"deps.get\"],\n    \"${b}\": [\"compile\"],\n    \"${a}\": [\"test\"]\n  ]\nend\n"
+    let got = parse_mix_aliases(content)
+    assert got.len() == 2
+    assert got[0] == a
+    assert got[1] == b
+}
