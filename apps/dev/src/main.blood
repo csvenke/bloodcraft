@@ -19,6 +19,7 @@ pub enum Error {
     Io { detail: str },
     NoProjects,
     Cancelled,
+    UnsupportedShell { shell: str },
     Term { err: TermError },
 }
 
@@ -30,6 +31,8 @@ priv struct Cli {
     print_path: bool,
     @cli.Command(short: "n", help: "do not update terminal tab title")
     no_update_title: bool,
+    @cli.Command(long: "shell-init", value_name: "SHELL", help: "print shell integration script (bash)")
+    shell_init: Option<str>,
     @cli.Command(positional: true, value_name: "PATH", help: "directories to search for git repositories")
     paths: Vec<str>,
 }
@@ -45,6 +48,7 @@ priv fn format_error(err: Error) -> str {
         .Io { detail } => detail.clone(),
         .NoProjects => "no projects found",
         .Cancelled => "no project selected",
+        .UnsupportedShell { shell } => "unsupported shell: ${shell} (supported: bash)",
         .Term { err: .NoEditor } => "$$VISUAL or $$EDITOR is not set",
         .Term { err: .CommandFailed { program, detail } } => "${program}: ${detail}",
     }
@@ -106,6 +110,16 @@ priv fn run_cli(args: [str]) -> u8 needs {
 
     if c.version {
         return write_line(VERSION)
+    }
+
+    if c.shell_init is .Some(shell) {
+        let script = try { render_shell_init(shell)? } catch {
+            err => {
+                std.sys.Stdio.eprintln(format_error(err))
+                return 1u8
+            },
+        }
+        return write_line(script)
     }
 
     let roots = resolve_paths(c.paths.view_of())
