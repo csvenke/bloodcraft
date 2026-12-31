@@ -69,7 +69,7 @@ pub layer WorkspaceEditor.Fake: WorkspaceEditor, EditorSpy {
 }
 ```
 
-> **Visibility note:** in Blood, `priv layer Service.Impl` is a file-private companion. Keep single-file test fakes `priv layer`; mark shared test fakes `pub layer` inside `*_tests.blood` (test batches are excluded from release binaries and `blood lint`'s `unwired_export`/`lexicon` checks).
+> **Visibility & forwarding note:** in Blood, `priv layer Service.Impl` is a file-private companion. Keep single-file test fakes `priv layer`; mark shared test fakes `pub layer` inside `*_tests.blood` (test batches are excluded from release binaries and `blood lint`'s `unwired_export`/`lexicon` checks). Forwarding middleware layers using `..` can only target one service, so pass a `Shared<Mutex<...>>` counter when spying on a `..` wrapper.
 
 ### 3. Prefer deterministic stdlib layers
 
