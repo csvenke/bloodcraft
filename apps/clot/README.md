@@ -1,6 +1,6 @@
 # clot
 
-Interactive TCP port and process killer for the terminal.
+Find and kill processes holding TCP ports.
 
 ## Install
 

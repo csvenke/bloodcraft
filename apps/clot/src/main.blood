@@ -19,7 +19,7 @@ priv struct Cli {
 }
 
 priv fn clot_spec() -> cli.Spec {
-    let spec = cli.root("clot", "Interactive TCP port and process killer for the terminal")
+    let spec = cli.root("clot", "Find and kill processes holding TCP ports")
     cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
     cli.with_usage_lines(move spec, ["clot [options] [port...]"])
 }
