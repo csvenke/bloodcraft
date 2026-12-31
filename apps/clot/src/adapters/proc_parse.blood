@@ -1,0 +1,303 @@
+namespace clot
+
+@derive(Eq, Show)
+priv struct SocketEntry {
+    port: u16,
+    addr: str,
+    inode: u64,
+}
+
+priv fn parse_proc_net_tcp(content: str, ipv6: bool) -> Vec<SocketEntry> {
+    let entries: Vec<SocketEntry> = []
+    for line in content.lines() {
+        if parse_proc_net_tcp_line(line, ipv6) is .Some(entry) {
+            entries.push(move entry)
+        }
+    }
+    entries
+}
+
+priv fn parse_proc_net_tcp_line(line: str, ipv6: bool) -> Option<SocketEntry> {
+    let fields = split_horizontal_whitespace(line)
+    // Format: sl local_address rem_address st tx_queue:rx_queue tr:tm->when retrnsmt uid timeout inode ...
+    if fields.len() < 10 {
+        return .None
+    }
+    // Only TCP_LISTEN (0A).
+    if fields[3] != "0A" {
+        return .None
+    }
+
+    let local = fields[1]
+    let colon = try { local.find(":")? } catch { NotFound => return .None }
+    let .Some(port) = parse_hex_u16(local[colon + 1..local.len()]) else { return .None }
+    if port == 0 {
+        return .None
+    }
+
+    let addr_hex = local[0..colon]
+    let maybe_addr = if ipv6 { parse_ipv6_hex(addr_hex) } else { parse_ipv4_hex(addr_hex) }
+    let .Some(addr) = maybe_addr else { return .None }
+
+    let inode = try { std.num.parse_u64(fields[9])? } catch {
+        std.Malformed { .. } | std.Overflow => return .None,
+    }
+    if inode == 0 {
+        return .None
+    }
+
+    .Some(SocketEntry { port, addr, inode })
+}
+
+priv fn parse_socket_inode(link_target: str) -> Option<u64> {
+    if !link_target.starts_with("socket:[") || !link_target.ends_with("]") {
+        return .None
+    }
+    if link_target.len() <= 9 {
+        return .None
+    }
+
+    let digits = link_target[8..link_target.len() - 1]
+    let inode = try { std.num.parse_u64(digits)? } catch {
+        std.Malformed { .. } | std.Overflow => return .None,
+    }
+    if inode == 0 {
+        return .None
+    }
+    .Some(inode)
+}
+
+priv fn parse_uid_from_status(content: str) -> Option<u32> {
+    for line in content.lines() {
+        if !line.starts_with("Uid:") {
+            continue
+        }
+        let fields = split_horizontal_whitespace(line)
+        if fields.len() < 2 {
+            return .None
+        }
+        let uid = try { std.num.parse_u64(fields[1])? } catch {
+            std.Malformed { .. } | std.Overflow => return .None,
+        }
+        if uid <= 4294967295u64 {
+            return .Some(uid.to_u32())
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn parse_pid_name(name: str) -> Option<u32> {
+    if name.is_empty() || !is_all_ascii_digits(name) {
+        return .None
+    }
+    let val = try { std.num.parse_u64(name)? } catch {
+        std.Malformed { .. } | std.Overflow => return .None,
+    }
+    if val == 0 || val > 2147483647u64 {
+        return .None
+    }
+    .Some(val.to_u32())
+}
+
+priv fn parse_cmdline(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let prev_space = true
+    for b in bytes {
+        if is_control_byte(b) {
+            if !prev_space {
+                out.push_byte(' ')
+                prev_space = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_space = false
+        }
+    }
+    let text = try { out.to_str()? } catch {
+        std.Malformed { .. } => return "",
+    }
+    text.trim()
+}
+
+priv fn sanitize_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if is_control_byte(b) {
+            out.push_byte(' ')
+        } else {
+            out.push_byte(b)
+        }
+    }
+    let cleaned = try { out.to_str()? } catch {
+        std.Malformed { .. } => return "",
+    }
+    cleaned.trim()
+}
+
+priv fn parse_ipv4_hex(hex: str) -> Option<str> {
+    if hex.len() != 8 {
+        return .None
+    }
+    let .Some(b3) = parse_hex_u8(hex, 0) else { return .None }
+    let .Some(b2) = parse_hex_u8(hex, 2) else { return .None }
+    let .Some(b1) = parse_hex_u8(hex, 4) else { return .None }
+    let .Some(b0) = parse_hex_u8(hex, 6) else { return .None }
+    .Some("${b0}.${b1}.${b2}.${b3}")
+}
+
+priv fn parse_ipv6_hex(hex: str) -> Option<str> {
+    let .Some(bytes) = decode_ipv6_words(hex) else { return .None }
+    format_ipv6_bytes(bytes.view_of())
+}
+
+priv fn decode_ipv6_words(hex: str) -> Option<Vec<u8>> {
+    if hex.len() != 32 {
+        return .None
+    }
+    // /proc/net/tcp6 stores 4 little-endian 32-bit words (16 bytes total).
+    let bytes: Vec<u8> = Vec.with_capacity(16)
+    for word in 0..4u64 {
+        let base = word * 8
+        let .Some(b3) = parse_hex_u8(hex, base) else { return .None }
+        let .Some(b2) = parse_hex_u8(hex, base + 2) else { return .None }
+        let .Some(b1) = parse_hex_u8(hex, base + 4) else { return .None }
+        let .Some(b0) = parse_hex_u8(hex, base + 6) else { return .None }
+        bytes.push(b0)
+        bytes.push(b1)
+        bytes.push(b2)
+        bytes.push(b3)
+    }
+    .Some(move bytes)
+}
+
+priv fn format_ipv6_bytes(bytes: [u8]) -> Option<str> {
+    if has_zero_bytes(bytes, 15) {
+        if bytes[15] == 0 {
+            return .Some("::")
+        }
+        if bytes[15] == 1 {
+            return .Some("::1")
+        }
+    }
+
+    if has_zero_bytes(bytes, 10) && bytes[10] == 255 && bytes[11] == 255 {
+        return .Some("::ffff:${bytes[12]}.${bytes[13]}.${bytes[14]}.${bytes[15]}")
+    }
+
+    let out = std.bytes.Bytes.with_capacity(40)
+    for group in 0..8u64 {
+        if group > 0 {
+            out.push_byte(':')
+        }
+        let hi = bytes[group * 2].to_u16()
+        let lo = bytes[group * 2 + 1].to_u16()
+        push_hex_u16_lower(mut out, hi * 256u16 + lo)
+    }
+    let formatted = try { out.to_str()? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(move formatted)
+}
+
+priv fn parse_hex_u16(text: str) -> Option<u16> {
+    if text.len() != 4 {
+        return .None
+    }
+    let .Some(hi) = parse_hex_u8(text, 0) else { return .None }
+    let .Some(lo) = parse_hex_u8(text, 2) else { return .None }
+    .Some(hi.to_u16() * 256u16 + lo.to_u16())
+}
+
+priv fn parse_hex_u8(text: str, off: u64) -> Option<u8> {
+    if off + 2 > text.len() {
+        return .None
+    }
+    let .Some(hi) = hex_nibble(text.byte(off)) else { return .None }
+    let .Some(lo) = hex_nibble(text.byte(off + 1)) else { return .None }
+    .Some(hi * 16u8 + lo)
+}
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(b - 'a' + 10u8)
+    } else if b >= 'A' && b <= 'F' {
+        .Some(b - 'A' + 10u8)
+    } else {
+        .None
+    }
+}
+
+priv fn push_hex_u16_lower(mut out: std.bytes.Bytes, value: u16) {
+    let digits = b"0123456789abcdef"
+    let d3 = ((value / 4096u16) % 16u16).to_u64()
+    let d2 = ((value / 256u16) % 16u16).to_u64()
+    let d1 = ((value / 16u16) % 16u16).to_u64()
+    let d0 = (value % 16u16).to_u64()
+
+    if d3 != 0 {
+        out.push_byte(digits[d3])
+        out.push_byte(digits[d2])
+        out.push_byte(digits[d1])
+        out.push_byte(digits[d0])
+    } else if d2 != 0 {
+        out.push_byte(digits[d2])
+        out.push_byte(digits[d1])
+        out.push_byte(digits[d0])
+    } else if d1 != 0 {
+        out.push_byte(digits[d1])
+        out.push_byte(digits[d0])
+    } else {
+        out.push_byte(digits[d0])
+    }
+}
+
+priv fn split_horizontal_whitespace(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let len = line.len()
+    let i: u64 = 0
+
+    while i < len {
+        while i < len && is_horizontal_whitespace(line.byte(i)) {
+            i += 1
+        }
+        let start = i
+        while i < len && !is_horizontal_whitespace(line.byte(i)) {
+            i += 1
+        }
+        if i > start {
+            out.push(line[start..i].clone())
+        }
+    }
+    out
+}
+
+priv fn has_zero_bytes(bytes: [u8], count: u64) -> bool {
+    for i in 0..count {
+        if bytes[i] != 0 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_all_ascii_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_horizontal_whitespace(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r'
+}
+
+priv fn is_control_byte(b: u8) -> bool {
+    b < 32u8 || b == 127u8
+}

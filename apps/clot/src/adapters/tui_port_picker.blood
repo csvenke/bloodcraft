@@ -1,0 +1,36 @@
+namespace clot
+
+priv const PORT_ICON: str = "󰌗"
+
+pub layer PortPicker.Live: PortPicker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick_listener(listeners: [Listener]) -> Option<Listener> fails { Error } {
+        let home = std.sys.Env.var("HOME")
+        let items = build_picker_items(listeners, home)
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Clot", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(listeners[idx].clone()),
+            .None => .None,
+        }
+    }
+}
+
+priv fn build_picker_items(listeners: [Listener], home: Option<str>) -> Vec<picker.Item> {
+    [
+        picker.Item {
+            label: format_picker_label(listener),
+            detail: format_picker_detail(listener, home),
+            icon: PORT_ICON,
+        }
+        for listener in listeners
+    ]
+}

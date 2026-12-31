@@ -1,5 +1,35 @@
 namespace clot
 
+test "scan_proc discovers tcp and tcp6 listeners, filters uid, skips pid 1 and self, and tracks hidden ports" {
+    let (files, dirs, links) = build_sample_proc_tree()
+
+    // CurrentUser: only pid 500 (uid 1000), dual-stack merged to "*".
+    let user_only = provide { FakeProcFs(files, dirs, links) } {
+        scan_proc(.CurrentUser, .Some(1000u32), 999u32)?
+    }
+    assert user_only.listeners == [Listener {
+        port: 3000u16,
+        addr: "*",
+        pid: 500u32,
+        uid: .Some(1000u32),
+        name: "node",
+        cmdline: "node app.js",
+        cwd: .Some("/home/chsv/repos/web"),
+    }]
+    assert user_only.hidden_ports == [22u16, 5432u16, 9000u16]
+
+    // AllUsers: pid 10 (:22) + pid 500 (:3000), PID 1 still excluded.
+    let all = provide { FakeProcFs(files, dirs, links) } {
+        scan_proc(.AllUsers, .Some(1000u32), 999u32)?
+    }
+    assert all.listeners.len() == 2
+    assert all.listeners[0].port == 22u16
+    assert all.listeners[0].pid == 10u32
+    assert all.listeners[1].port == 3000u16
+    assert all.listeners[1].pid == 500u32
+    assert all.hidden_ports == [5432u16, 9000u16]
+}
+
 priv layer FakeProcFs(
     files: Map<str, Vec<u8>>,
     dirs: Map<str, Vec<str>>,
@@ -43,11 +73,7 @@ priv layer FakeProcFs(
     }
 }
 
-priv fn str_bytes(s: str) -> Vec<u8> {
-    std.bytes.of_str(s)
-}
-
-test "scan_proc discovers tcp and tcp6 listeners, filters uid, skips pid 1 and self, and tracks hidden ports" {
+priv fn build_sample_proc_tree() -> (Map<str, Vec<u8>>, Map<str, Vec<str>>, Map<str, str>) {
     let tcp = """
   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1001 1 0 100 0 0 10 0
@@ -61,29 +87,29 @@ test "scan_proc discovers tcp and tcp6 listeners, filters uid, skips pid 1 and s
 """
 
     let files: Map<str, Vec<u8>> = Map.new()
-    files.insert("/proc/net/tcp", str_bytes(tcp))
-    files.insert("/proc/net/tcp6", str_bytes(tcp6))
+    files.insert("/proc/net/tcp", std.bytes.of_str(tcp))
+    files.insert("/proc/net/tcp6", std.bytes.of_str(tcp6))
 
-    // PID 1 holding socket on :22 — must NEVER be included even with include_all = true
-    files.insert("/proc/1/status", str_bytes("Name:\tsystemd\nUid:\t0\t0\t0\t0\n"))
-    files.insert("/proc/1/comm", str_bytes("systemd\n"))
+    // PID 1 holding socket on :22 — must NEVER be included even with AllUsers.
+    files.insert("/proc/1/status", std.bytes.of_str("Name:\tsystemd\nUid:\t0\t0\t0\t0\n"))
+    files.insert("/proc/1/comm", std.bytes.of_str("systemd\n"))
 
-    // User-owned node process (pid 500) listening on :3000 (0.0.0.0 + :: -> merged to *)
-    files.insert("/proc/500/status", str_bytes("Name:\tnode\nUid:\t1000\t1000\t1000\t1000\n"))
-    files.insert("/proc/500/comm", str_bytes("node\n"))
+    // User-owned node process (pid 500) listening on :3000 (0.0.0.0 + :: -> merged to *).
+    files.insert("/proc/500/status", std.bytes.of_str("Name:\tnode\nUid:\t1000\t1000\t1000\t1000\n"))
+    files.insert("/proc/500/comm", std.bytes.of_str("node\n"))
     files.insert("/proc/500/cmdline", ['n', 'o', 'd', 'e', 0u8, 'a', 'p', 'p', '.', 'j', 's', 0u8])
 
-    // Root-owned sshd process (pid 10) listening on :22
-    files.insert("/proc/10/status", str_bytes("Name:\tsshd\nUid:\t0\t0\t0\t0\n"))
-    files.insert("/proc/10/comm", str_bytes("sshd\n"))
-    files.insert("/proc/10/cmdline", str_bytes("/usr/sbin/sshd"))
+    // Root-owned sshd process (pid 10) listening on :22.
+    files.insert("/proc/10/status", std.bytes.of_str("Name:\tsshd\nUid:\t0\t0\t0\t0\n"))
+    files.insert("/proc/10/comm", std.bytes.of_str("sshd\n"))
+    files.insert("/proc/10/cmdline", std.bytes.of_str("/usr/sbin/sshd"))
 
-    // Self process (pid 999) listening on :9000 — skipped
-    files.insert("/proc/999/status", str_bytes("Name:\tclot\nUid:\t1000\t1000\t1000\t1000\n"))
-    files.insert("/proc/999/comm", str_bytes("clot\n"))
+    // Self process (pid 999) listening on :9000 — skipped.
+    files.insert("/proc/999/status", std.bytes.of_str("Name:\tclot\nUid:\t1000\t1000\t1000\t1000\n"))
+    files.insert("/proc/999/comm", std.bytes.of_str("clot\n"))
 
     let dirs: Map<str, Vec<str>> = Map.new()
-    // PID 777 has no readable fd dir; inode 4004 (:5432) remains unresolved -> hidden_ports
+    // PID 777 has no readable fd dir; inode 4004 (:5432) remains unresolved -> hidden_ports.
     dirs.insert("/proc", ["self", "net", "1", "10", "500", "777", "999"])
     dirs.insert("/proc/1/fd", ["3"])
     dirs.insert("/proc/500/fd", ["3", "4", "5"])
@@ -100,27 +126,5 @@ test "scan_proc discovers tcp and tcp6 listeners, filters uid, skips pid 1 and s
     links.insert("/proc/10/cwd", "/")
     links.insert("/proc/999/fd/3", "socket:[3003]")
 
-    // Default (include_all = false): only pid 500 (uid 1000), dual-stack merged to "*"
-    let user_only = provide { FakeProcFs(files, dirs, links) } {
-        scan_proc(false, .Some(1000u32), 999u32)?
-    }
-    assert user_only.listeners.len() == 1
-    assert user_only.listeners[0].port == 3000u16
-    assert user_only.listeners[0].addr == "*"
-    assert user_only.listeners[0].pid == 500u32
-    assert user_only.listeners[0].name == "node"
-    assert user_only.listeners[0].cmdline == "node app.js"
-    assert user_only.listeners[0].cwd == .Some("/home/chsv/repos/web")
-    assert user_only.hidden_ports == [22u16, 5432u16, 9000u16]
-
-    // With include_all = true: pid 10 (:22) + pid 500 (:3000), PID 1 still excluded
-    let all = provide { FakeProcFs(files, dirs, links) } {
-        scan_proc(true, .Some(1000u32), 999u32)?
-    }
-    assert all.listeners.len() == 2
-    assert all.listeners[0].port == 22u16
-    assert all.listeners[0].pid == 10u32
-    assert all.listeners[1].port == 3000u16
-    assert all.listeners[1].pid == 500u32
-    assert all.hidden_ports == [5432u16, 9000u16]
+    (files, dirs, links)
 }

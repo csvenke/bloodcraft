@@ -1,44 +1,22 @@
 namespace clot
 
-test "shorten_home replaces home prefix with tilde" {
-    assert shorten_home("/home/chsv/repos/bloodworks", .Some("/home/chsv")) == "~/repos/bloodworks"
-    assert shorten_home("/home/chsv/repos/bloodworks", .Some("/home/chsv/")) == "~/repos/bloodworks"
-    assert shorten_home("/home/chsv", .Some("/home/chsv")) == "~"
-    assert shorten_home("/home/chsv2/app", .Some("/home/chsv")) == "/home/chsv2/app"
-    assert shorten_home("/var/www", .Some("/home/chsv")) == "/var/www"
-    assert shorten_home("/home/chsv/app", .None) == "/home/chsv/app"
+test "parse_port handles whitespace, leading colon, and rejects malformed inputs" {
+    assert parse_port(" 8080 ")? == 8080u16
+    assert parse_port(":3000")? == 3000u16
+    assert (try parse_port("0")) is .Err(.InvalidPort)
+    assert (try parse_port("65536")) is .Err(.InvalidPort)
+    assert (try parse_port("abc")) is .Err(.InvalidPort)
+    assert (try parse_port(":")) is .Err(.InvalidPort)
+    assert (try parse_port("")) is .Err(.InvalidPort)
 }
 
-test "picker_label, picker_detail, and format_list_lines format and align listener info" {
-    let l = Listener {
-        port: 3000u16,
-        addr: "127.0.0.1",
-        pid: 1234u32,
-        name: "node",
-        cmdline: "node server.js",
-        cwd: .Some("/home/chsv/repos/app"),
-    }
-    assert picker_label(l) == ":3000  node (1234)"
-    assert picker_detail(l, .Some("/home/chsv")) == "~/repos/app — node server.js"
-
-    let listeners = [
-        Listener { port: 80u16, addr: "0.0.0.0", pid: 42u32, name: "caddy", cwd: .Some("/srv") },
-        Listener { port: 5173u16, addr: "127.0.0.1", pid: 12345u32, name: "vite", cmdline: "vite --port 5173" },
-    ]
-    let lines = format_list_lines(listeners, .None)
-    assert lines == [
-        ":80    42     caddy  /srv",
-        ":5173  12345  vite   vite --port 5173",
-    ]
-}
-
-test "verify: dedupe_and_sort preserves distinct (port, pid) pairs, sorts, and merges dual-stack" {
+test "verify: dedupe_and_sort_listeners preserves distinct (port, pid) pairs, sorts, and merges dual-stack" {
     let rt = verify.ReachTracker.new()
     rt.expect(.Sometimes, "merged_dual_stack")
     rt.expect(.Sometimes, "non_wildcard_kept")
 
     let proof = verify.simulate_with(
-        "dedupe_and_sort",
+        "dedupe_and_sort_listeners",
         verify.CampaignOptions { seed: 29u64, trials: 200u64 },
         mut rt,
     ) { mut t, mut rt =>
@@ -47,7 +25,6 @@ test "verify: dedupe_and_sort preserves distinct (port, pid) pairs, sorts, and m
         let pids: [u32; 4] = [100u32, 200u32, 300u32, 400u32]
         let n = t.pick(8) + 1
         let input: Vec<Listener> = Vec.with_capacity(n)
-        // Track distinct (port, pid) keys -> whether 0.0.0.0 and :: were both seen.
         let keys: Set<u64> = Set.new()
         let has_v4_any: Set<u64> = Set.new()
         let has_v6_any: Set<u64> = Set.new()
@@ -66,7 +43,7 @@ test "verify: dedupe_and_sort preserves distinct (port, pid) pairs, sorts, and m
             input.push(Listener { port, addr, pid, name: "proc" })
         }
 
-        let out = dedupe_and_sort(move input)
+        let out = dedupe_and_sort_listeners(move input)
         if out.len() != keys.len() {
             return verify.Check.fail("completeness", .Custom("count"), "got ${out.len()} want ${keys.len()}")
         }

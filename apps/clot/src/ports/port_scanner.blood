@@ -1,0 +1,5 @@
+namespace clot
+
+pub service PortScanner {
+    fn scan(scope: ScanScope) -> ScanReport fails { Error }
+}
