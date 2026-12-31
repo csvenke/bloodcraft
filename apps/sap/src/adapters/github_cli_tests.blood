@@ -1,0 +1,27 @@
+namespace sap
+
+test "parse_pr_list_json and parse_pr_json decode gh output including null author and forks" {
+    let list_json = """
+[
+  {"number": 21, "title": "feat(clot): add port killer", "headRefName": "feature/clot", "author": {"login": "csvenke", "is_bot": false}, "isCrossRepository": false},
+  {"number": 23, "title": "refactor: shared pkg", "headRefName": "feature/shared-git", "author": null, "isCrossRepository": true}
+]
+"""
+    let prs = parse_pr_list_json(list_json)?
+    assert prs.len() == 2
+    assert prs[0] == PullRequest {
+        number: 21u64,
+        title: "feat(clot): add port killer",
+        head_ref: "feature/clot",
+        author: "csvenke",
+        is_cross_repo: false,
+    }
+    assert prs[1].author == ""
+    assert prs[1].is_cross_repo
+
+    let single = r#"{"number": 21, "title": "demo", "headRefName": "feature/clot", "author": {"login": "csvenke"}}"#
+    assert parse_pr_json(single)?.head_ref == "feature/clot"
+
+    let bad = r#"{"number": 21, "title": "demo", "headRefName": ""}"#
+    assert (try parse_pr_json(bad)) is .Err(.CommandFailed)
+}

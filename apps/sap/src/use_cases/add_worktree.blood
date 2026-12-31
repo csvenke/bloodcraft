@@ -1,0 +1,263 @@
+namespace sap
+
+@derive(Eq)
+pub struct AddOptions {
+    pub branch_type: str = "feature",
+    pub branch: Option<str> = .None,
+    pub from_ref: Option<str> = .None,
+    pub existing: bool = false,
+    pub detach: bool = false,
+    pub move_changes: bool = false,
+    pub fetch: bool = false,
+    pub no_hooks: bool = false,
+    pub verbosity: CommandVerbosity = .Interactive,
+}
+
+/// Creates a new worktree, optionally moves uncommitted changes, copies `.shared/`, and runs hooks.
+pub fn add_worktree(
+    cwd: str,
+    name: Option<str>,
+    options: AddOptions,
+) -> Outcome needs { Workspace, Git, Tools } fails { Error } {
+    validate_add_options(options)?
+
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let quiet = options.verbosity is .Quiet
+
+    let move_source = resolve_move_source(options.move_changes, repo_base, resolved_cwd)?
+    if options.fetch {
+        Git.fetch_origin(repo_base, quiet)?
+    }
+
+    let worktree_path = if options.detach {
+        add_detached_worktree(resolved_cwd, repo_base, name, options, quiet)?
+    } else if options.existing {
+        add_existing_worktree(resolved_cwd, repo_base, name, options, quiet)?
+    } else {
+        add_new_worktree(resolved_cwd, repo_base, name, options, quiet)?
+    }
+
+    let notes: Vec<Note> = []
+    if move_source is .Some(src_path) {
+        move_uncommitted_changes(src_path, worktree_path, mut notes)?
+    }
+
+    setup_worktree(repo_base, worktree_path)?
+    if !options.no_hooks {
+        run_repo_hook(repo_base, worktree_path, AFTER_ADD_HOOK, quiet)?
+    }
+
+    .PathReady { path: worktree_path, notes }
+}
+
+priv fn validate_add_options(options: AddOptions) fails { Error } {
+    if options.detach && options.existing {
+        fail .InvalidArgument { detail: "--detach cannot be combined with --existing" }
+    }
+    if options.detach && options.branch.is_some() {
+        fail .InvalidArgument { detail: "--detach cannot be combined with --branch" }
+    }
+    if options.existing && options.from_ref.is_some() {
+        fail .InvalidArgument { detail: "--existing cannot be combined with --from" }
+    }
+    if options.move_changes && options.existing {
+        fail .InvalidArgument { detail: "--move cannot be combined with --existing" }
+    }
+    if options.from_ref is .Some(base_ref) {
+        validate_ref(base_ref)?
+    }
+}
+
+priv fn resolve_move_source(
+    move_changes: bool,
+    repo_base: str,
+    resolved_cwd: str,
+) -> Option<str> needs { Git } fails { Error } {
+    if !move_changes {
+        return .None
+    }
+    let all = Git.list_worktrees(repo_base)?
+    let .Some(cur_wt) = find_current_worktree(all.view_of(), resolved_cwd) else {
+        fail .InvalidArgument { detail: "--move must be run from inside a worktree" }
+    }
+    if Git.is_clean(cur_wt.path)? {
+        fail .InvalidArgument { detail: "no uncommitted changes to move" }
+    }
+    .Some(cur_wt.path)
+}
+
+priv fn add_detached_worktree(
+    resolved_cwd: str,
+    repo_base: str,
+    name: Option<str>,
+    options: AddOptions,
+    quiet: bool,
+) -> str needs { Workspace, Git } fails { Error } {
+    let dir_name = match name {
+        .Some(n) => {
+            validate_worktree_name(n)?
+            n.clone()
+        },
+        .None => generate_random_worktree_name(repo_base)?,
+    }
+    let target_path = std.path.join(repo_base, dir_name)
+    let base_ref = resolve_detached_base_ref(repo_base, options)
+    Git.worktree_add_detached(resolved_cwd, target_path, base_ref, quiet)?
+    target_path
+}
+
+priv fn resolve_detached_base_ref(repo_base: str, options: AddOptions) -> Option<str> needs { Git } {
+    if options.from_ref is .Some(r) {
+        return .Some(r.clone())
+    }
+    if options.move_changes {
+        return .None
+    }
+    let main_res: Result<str, Error> = try Git.main_branch(repo_base)
+    match main_res {
+        .Ok(mb) => .Some("origin/${mb}"),
+        .Err(_) => .None,
+    }
+}
+
+priv fn add_existing_worktree(
+    resolved_cwd: str,
+    repo_base: str,
+    name: Option<str>,
+    options: AddOptions,
+    quiet: bool,
+) -> str needs { Git } fails { Error } {
+    let .Some(raw_name) = name else {
+        fail .InvalidArgument { detail: "worktree or branch name is required with --existing" }
+    }
+    let (dir_name, branch_name) = resolve_existing_names(raw_name, options.branch)?
+    let target_path = std.path.join(repo_base, dir_name)
+    let local_ref = "refs/heads/${branch_name}"
+    let remote_ref = "refs/remotes/origin/${branch_name}"
+
+    if Git.ref_exists(repo_base, local_ref) {
+        Git.worktree_add(resolved_cwd, target_path, branch_name, true, .None, quiet)?
+        return target_path
+    }
+
+    let has_remote = Git.ref_exists(repo_base, remote_ref)
+    let fetch_err: Option<Error> = .None
+    if !has_remote && !options.fetch {
+        let fetch_res: Result<(), Error> = try Git.fetch_origin(repo_base, quiet)
+        if fetch_res is .Err(err) {
+            fetch_err = .Some(err)
+        }
+        has_remote = Git.ref_exists(repo_base, remote_ref)
+    }
+
+    if has_remote {
+        Git.worktree_add_track(resolved_cwd, target_path, branch_name, "origin/${branch_name}", quiet)?
+        return target_path
+    }
+
+    match fetch_err {
+        .Some(.CommandFailed { command, detail }) => fail .InvalidArgument {
+            detail: "branch '${branch_name}' not found locally or on origin (fetch failed: ${command}: ${detail})",
+        },
+        .Some(.Io { detail }) => fail .InvalidArgument {
+            detail: "branch '${branch_name}' not found locally or on origin (fetch failed: ${detail})",
+        },
+        .Some(err) => fail .InvalidArgument {
+            detail: "branch '${branch_name}' not found locally or on origin (fetch failed: ${err})",
+        },
+        .None => fail .InvalidArgument {
+            detail: "branch '${branch_name}' not found locally or on origin",
+        },
+    }
+}
+
+priv fn resolve_existing_names(raw_name: str, explicit: Option<str>) -> (str, str) fails { Error } {
+    match explicit {
+        .Some(explicit_branch) => {
+            validate_worktree_name(raw_name)?
+            validate_branch_name(explicit_branch)?
+            (raw_name.clone(), explicit_branch.clone())
+        },
+        .None => {
+            validate_branch_name(raw_name)?
+            let dir_name = worktree_dir_name_for_branch(raw_name)?
+            (dir_name, raw_name.clone())
+        },
+    }
+}
+
+priv fn add_new_worktree(
+    resolved_cwd: str,
+    repo_base: str,
+    name: Option<str>,
+    options: AddOptions,
+    quiet: bool,
+) -> str needs { Git } fails { Error } {
+    let .Some(raw_name) = name else {
+        fail .InvalidArgument { detail: "worktree name is required unless --detach is used" }
+    }
+    validate_worktree_name(raw_name)?
+    let branch = resolve_add_branch(raw_name, options.branch_type, options.branch, false)
+    validate_branch_name(branch)?
+
+    let target_path = std.path.join(repo_base, raw_name)
+    Git.worktree_add(resolved_cwd, target_path, branch, false, options.from_ref, quiet)?
+    target_path
+}
+
+priv fn move_uncommitted_changes(
+    src_path: str,
+    worktree_path: str,
+    mut notes: Vec<Note>,
+) needs { Git } fails { Error } {
+    let target_name = std.path.file_name(worktree_path) ?? worktree_path.clone()
+    Git.stash_push(src_path, "sap: move to ${target_name}")?
+
+    let apply_res: Result<(), Error> = try Git.stash_apply(worktree_path, "stash@{0}")
+    if apply_res is .Err(err) {
+        let cause = match err {
+            .CommandFailed { command, detail } => "${command}: ${detail}",
+            .Io { detail } => detail,
+            other => "${other}",
+        }
+        fail .CommandFailed {
+            command: "git stash apply",
+            detail: "could not apply moved changes to ${worktree_path} (changes are safely preserved in stash@{0}): ${cause}",
+        }
+    }
+
+    let drop_res: Result<(), Error> = try Git.stash_drop(worktree_path, "stash@{0}")
+    match drop_res {
+        .Ok(_) => notes.push(.MovedChanges { from: src_path.clone() }),
+        .Err(err) => notes.push(.StashDropFailed { err }),
+    }
+}
+
+priv fn generate_random_worktree_name(repo_base: str) -> str needs { Workspace } fails { Error } {
+    let rng = std.rand.seeded(Workspace.random_seed())
+    for _ in 0..64 {
+        let candidate = random_worktree_name_at(rng.below(24), rng.below(24))
+        if !Workspace.exists(std.path.join(repo_base, candidate))? {
+            return candidate
+        }
+    }
+
+    let start = rng.below(576)
+    for offset in 0..576 {
+        let idx = (start + offset) % 576
+        let candidate = random_worktree_name_at(idx / 24, idx % 24)
+        if !Workspace.exists(std.path.join(repo_base, candidate))? {
+            return candidate
+        }
+    }
+
+    let base = random_worktree_name_at(start / 24, start % 24)
+    loop (suffix: u64 = 2) {
+        let candidate = "${base}-${suffix}"
+        if !Workspace.exists(std.path.join(repo_base, candidate))? {
+            return candidate
+        }
+        continue(suffix + 1)
+    }
+}

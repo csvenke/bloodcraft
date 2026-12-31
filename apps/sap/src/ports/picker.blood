@@ -1,0 +1,6 @@
+namespace sap
+
+pub service Picker {
+    fn pick(title: str, worktrees: [Worktree], current_dir: str) -> Option<Worktree> fails { Error }
+    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error }
+}

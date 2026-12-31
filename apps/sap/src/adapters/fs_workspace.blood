@@ -1,0 +1,166 @@
+namespace sap
+
+pub layer Workspace.Live: Workspace needs { std.sys.Fs, std.sys.Random } {
+    fn resolve_dir(cwd: str) -> str {
+        if !cwd.is_empty() && cwd != "." {
+            return cwd.clone()
+        }
+        try { std.sys.Fs.resolve(".")? } catch {
+            std.sys.IoError { .. } => ".",
+        }
+    }
+
+    fn ensure_empty_or_new_dir(path: str) fails { Error } {
+        if fs_exists(path)? {
+            let entries = try { std.sys.Fs.list(path)? } catch {
+                err => fail map_io(err),
+            }
+            if !entries.is_empty() {
+                fail .DirectoryNotEmpty { path: path.clone() }
+            }
+        }
+        fs_mkdir_all(path)?
+    }
+
+    fn exists(path: str) -> bool fails { Error } {
+        fs_exists(path)?
+    }
+
+    fn is_dir(path: str) -> bool {
+        let st = try { std.sys.Fs.stat(path)? } catch {
+            std.sys.IoError { .. } => return false,
+        }
+        st.kind is .Dir
+    }
+
+    fn is_file(path: str) -> bool {
+        let st = try { std.sys.Fs.stat(path)? } catch {
+            std.sys.IoError { .. } => return false,
+        }
+        st.kind is .File
+    }
+
+    fn make_dir_all(path: str) fails { Error } {
+        fs_mkdir_all(path)?
+    }
+
+    fn write_text(path: str, content: str) fails { Error } {
+        try { std.sys.write_text(path, content)? } catch {
+            err => fail map_io(err),
+        }
+    }
+
+    fn write_executable_if_missing(path: str, content: str) -> bool fails { Error } {
+        if fs_exists(path)? {
+            return false
+        }
+        write_new_file_with_mode(path, content, 0o755u32)?
+        true
+    }
+
+    fn copy_dir_recursive(src: str, dst: str) fails { Error } {
+        copy_dir_tree(src, dst)?
+    }
+
+    fn random_seed() -> u64 {
+        let bytes_res: Result<Vec<u8>, std.os.Errno> = try std.sys.Random.bytes(8)
+        let .Ok(bytes) = bytes_res else {
+            return 0x9e3779b97f4a7c15u64
+        }
+        let seed: u64 = 0u64
+        for i in 0..bytes.len() {
+            seed = (seed << 8) | bytes[i].to_u64()
+        }
+        seed
+    }
+}
+
+priv fn copy_dir_tree(src: str, dst: str) needs { std.sys.Fs } fails { Error } {
+    fs_mkdir_all(dst)?
+    let entries = try { std.sys.Fs.list(src)? } catch {
+        err => fail map_io(err),
+    }
+
+    for entry in entries {
+        let src_path = std.path.join(src, entry.name)
+        let dst_path = std.path.join(dst, entry.name)
+        match entry.kind {
+            .Dir => copy_dir_tree(src_path, dst_path)?,
+            .File => copy_file_preserving_mode(src_path, dst_path)?,
+            .Symlink => copy_symlink_replacing_existing(src_path, dst_path)?,
+            .Other => (),
+        }
+    }
+}
+
+priv fn copy_file_preserving_mode(src_path: str, dst_path: str) needs { std.sys.Fs } fails { Error } {
+    let bytes = try { std.sys.Fs.read(src_path)? } catch {
+        err => fail map_io(err),
+    }
+    let mode_bits: u32 = try {
+        let st = std.sys.Fs.stat(src_path)?
+        (st.mode & 0o777u16).to_u32()
+    } catch {
+        std.sys.IoError { .. } => 0u32,
+    }
+
+    if mode_bits == 0u32 {
+        try { std.sys.Fs.write(dst_path, bytes)? } catch {
+            err => fail map_io(err),
+        }
+        return
+    }
+
+    remove_if_exists(dst_path)
+    write_new_file_with_mode(dst_path, bytes.view_of(), mode_bits)?
+}
+
+priv fn copy_symlink_replacing_existing(src_path: str, dst_path: str) needs { std.sys.Fs } fails { Error } {
+    let target = try { std.sys.Fs.read_link(src_path)? } catch {
+        err => fail map_io(err),
+    }
+    remove_if_exists(dst_path)
+    try { std.sys.Fs.symlink(target, dst_path)? } catch {
+        err => fail map_io(err),
+    }
+}
+
+priv fn write_new_file_with_mode(path: str, bytes: [u8], mode_bits: u32) needs { std.sys.Fs } fails { Error } {
+    let fd = try {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode_bits)?
+    } catch {
+        err => fail map_io(err),
+    }
+    let write_res: Result<(), std.sys.IoError> = try std.sys.Fs.write_all(fd, bytes)
+    let close_res: Result<(), std.sys.IoError> = try std.sys.Fs.close(move fd)
+
+    if write_res is .Err(err) {
+        fail map_io(err)
+    }
+    if close_res is .Err(err) {
+        fail map_io(err)
+    }
+}
+
+priv fn remove_if_exists(path: str) needs { std.sys.Fs } {
+    let rm_res: Result<(), std.sys.IoError> = try std.sys.Fs.remove(path)
+    match rm_res {
+        .Ok(_) | .Err(_) => (),
+    }
+}
+
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.exists(path)? } catch {
+        err => fail map_io(err),
+    }
+}
+
+priv fn fs_mkdir_all(path: str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        err => fail map_io(err),
+    }
+}
+
+priv fn map_io(err: std.sys.IoError) -> Error {
+    .Io { detail: "${err.kind}: ${err.path}" }
+}

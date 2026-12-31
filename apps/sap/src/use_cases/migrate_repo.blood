@@ -1,0 +1,38 @@
+namespace sap
+
+/// Repairs and upgrades an existing sap worktree repository layout.
+pub fn migrate_repo(cwd: str, no_nix: bool) -> Outcome needs { Workspace, Git, Tools } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let head_file = std.path.join(std.path.join(repo_base, ".git"), "HEAD")
+
+    if !Workspace.exists(head_file)? {
+        fail .NotWorktreeRoot { path: repo_base }
+    }
+
+    let notes: Vec<Note> = []
+
+    if !Git.has_remote_fetch(repo_base) {
+        Git.set_remote_fetch(repo_base)?
+        Git.fetch_origin(repo_base, false)?
+        notes.push(.FixedRemoteFetch)
+    }
+
+    Workspace.make_dir_all(std.path.join(repo_base, ".shared"))?
+
+    if write_hook_sample(repo_base)? {
+        notes.push(.CreatedHookSample)
+    }
+
+    let nix_dir = std.path.join(repo_base, "nix")
+    if !no_nix && Workspace.is_dir(nix_dir) && Tools.has_tool("nix") {
+        if Git.has_tracked_file(nix_dir, "HEAD:flake.lock") {
+            Git.checkout_file(nix_dir, "flake.lock")?
+        }
+        Tools.nix_flake_update(nix_dir)?
+        notes.push(.UpdatedNixFlake)
+    }
+
+    notes.push(.MigrationComplete)
+    .NotesOnly(notes)
+}

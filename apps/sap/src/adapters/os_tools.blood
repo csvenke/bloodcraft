@@ -1,14 +1,5 @@
 namespace sap
 
-pub service Tools {
-    fn has_tool(name: str) -> bool
-    fn direnv_allow(dir: str) fails { Error }
-    fn nix_flake_lock(dir: str) fails { Error }
-    fn nix_flake_update(dir: str) fails { Error }
-    fn is_executable(path: str) -> bool
-    fn run_hook(hook_path: str, worktree_path: str, use_direnv: bool, quiet: bool) fails { Error }
-}
-
 pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     fn has_tool(name: str) -> bool {
         std.sys.which(name, .AllowScripts).is_some()

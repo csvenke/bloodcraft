@@ -1,0 +1,184 @@
+namespace sap
+
+test "validate_worktree_name rejects traversal, options, and reserved names" {
+    assert (try validate_worktree_name("login")).is_ok()
+    assert (try validate_worktree_name("feat-123")).is_ok()
+    assert (try validate_worktree_name("")).is_err()
+    assert (try validate_worktree_name("-flag")).is_err()
+    assert (try validate_worktree_name("../../escape")).is_err()
+    assert (try validate_worktree_name("/tmp/evil")).is_err()
+    assert (try validate_worktree_name(".")).is_err()
+    assert (try validate_worktree_name("..")).is_err()
+    assert (try validate_worktree_name(".git")).is_err()
+    assert (try validate_worktree_name(".shared")).is_err()
+    assert (try validate_worktree_name(".hooks")).is_err()
+}
+
+test "validate_branch_name, validate_url, validate_ref, and worktree_dir_name_for_branch" {
+    assert (try validate_branch_name("feature/login")).is_ok()
+    assert (try validate_branch_name("-bad")).is_err()
+    assert (try validate_branch_name("a..b")).is_err()
+    assert (try validate_branch_name("has space")).is_err()
+    assert (try validate_url("--upload-pack=evil")).is_err()
+    assert (try validate_ref("--exec=evil")).is_err()
+    assert worktree_dir_name_for_branch("main")? == "main"
+    assert worktree_dir_name_for_branch("release/v1")? == "release-v1"
+}
+
+test "repo_dir_from_url handles https, ssh, and trailing slashes" {
+    assert repo_dir_from_url("https://github.com/csvenke/bloodworks.git")? == "bloodworks.git"
+    assert repo_dir_from_url("git@github.com:csvenke/bloodworks.git/")? == "bloodworks.git"
+    assert repo_dir_from_url("git@github.com:bloodworks.git")? == "bloodworks.git"
+    assert repo_dir_from_url("https://github.com/csvenke/bloodworks")? == "bloodworks"
+    assert (try repo_dir_from_url("   ///  ")).is_err()
+}
+
+test "resolve_add_branch precedence" {
+    assert resolve_add_branch("login", "feature", .None, false) == "feature/login"
+    assert resolve_add_branch("login", "fix", .None, false) == "fix/login"
+    assert resolve_add_branch("login", "feature", .Some("custom/branch"), false) == "custom/branch"
+    assert resolve_add_branch("login", "feature", .None, true) == "login"
+    assert resolve_add_branch("login", "", .None, false) == "login"
+}
+
+test "prunable_branches deduplicates and ignores non-prunable" {
+    let wts = [
+        Worktree {
+            path: "/r/a", head: "1", branch: .Some("feature/a"),
+            bare: false, detached: false, locked: false, lock_reason: .None, prunable: true, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/b", head: "2", branch: .Some("feature/b"),
+            bare: false, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/a2", head: "1", branch: .Some("feature/a"),
+            bare: false, detached: false, locked: false, lock_reason: .None, prunable: true, prunable_reason: .None,
+        },
+    ]
+    assert prunable_branches(wts) == ["feature/a"]
+}
+
+test "match_worktree prefers dir name, then branch, then path" {
+    let wts = [
+        Worktree {
+            path: "/repos/app/.git", head: "", branch: .None,
+            bare: true, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/login", head: "abc", branch: .Some("feature/login"),
+            bare: false, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+    ]
+
+    assert match_worktree(wts, "login").is_some()
+    assert match_worktree(wts, "feature/login").is_some()
+    assert match_worktree(wts, "/repos/app/login").is_some()
+    assert match_worktree(wts, ".git").is_none()
+}
+
+test "random_worktree_name_at produces valid safe names" {
+    let n0 = random_worktree_name_at(0, 0)
+    assert n0 == "amber-anchor"
+    validate_worktree_name(n0)?
+
+    let wrapped = random_worktree_name_at(24, 25)
+    assert wrapped == "amber-breeze"
+    validate_worktree_name(wrapped)?
+}
+
+test "filter_available_branches excludes checked-out and local-overlapping remotes" {
+    let wts = [
+        Worktree {
+            path: "/r/.git", head: "", branch: .None,
+            bare: true, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/r/main", head: "1", branch: .Some("main"),
+            bare: false, detached: false, locked: true, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+    ]
+    let res = filter_available_branches(
+        ["main", "feature/draft", "fix/a"],
+        ["main", "feature/draft", "feature/review", "HEAD"],
+        wts,
+    )
+    assert res.local == ["feature/draft", "fix/a"]
+    assert res.remote == ["feature/review"]
+}
+
+test "verify: filter_available_branches matches exact set-difference oracle across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "excluded_checked_out")
+    rt.expect(.Sometimes, "deduped_local_and_remote")
+    rt.expect(.Sometimes, "remote_only")
+
+    let proof = verify.simulate_with(
+        "filter_available_branches",
+        verify.CampaignOptions { seed: 59u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let pool: [str; 6] = ["main", "dev", "feature/a", "feature/b", "fix/c", "release/v1"]
+        let local: Vec<str> = []
+        let remote: Vec<str> = []
+        let wts: Vec<Worktree> = []
+        let checked_out: Set<str> = Set.new()
+        let local_set: Set<str> = Set.new()
+        let remote_set: Set<str> = Set.new()
+
+        for name in pool {
+            let in_local = tape.pick(2) == 1
+            let in_remote = tape.pick(2) == 1
+            let is_co = tape.pick(3) == 1
+            if in_local {
+                local.push(name.clone())
+                let _ = local_set.insert(name.clone())
+            }
+            if in_remote {
+                remote.push(name.clone())
+                let _ = remote_set.insert(name.clone())
+            }
+            if is_co {
+                let _ = checked_out.insert(name.clone())
+                wts.push(Worktree {
+                    path: "/r/${name}", head: "abc", branch: .Some(name.clone()),
+                    bare: false, detached: false, locked: false, lock_reason: .None,
+                    prunable: false, prunable_reason: .None,
+                })
+                if in_local || in_remote {
+                    let _ = rt.sometimes("excluded_checked_out", true)
+                }
+            } else if in_local && in_remote {
+                let _ = rt.sometimes("deduped_local_and_remote", true)
+            } else if !in_local && in_remote {
+                let _ = rt.sometimes("remote_only", true)
+            }
+        }
+
+        let res = filter_available_branches(local.view_of(), remote.view_of(), wts.view_of())
+
+        let want_local: u64 = 0
+        let want_remote: u64 = 0
+        for name in pool {
+            let expect_local = local_set.contains(name) && !checked_out.contains(name)
+            let expect_remote = !expect_local && remote_set.contains(name) && !checked_out.contains(name)
+            if expect_local {
+                want_local += 1
+            }
+            if expect_remote {
+                want_remote += 1
+            }
+            if res.local.contains(name) != expect_local {
+                return verify.Check.fail("local", .Custom("membership"), "local mismatch for ${name}")
+            }
+            if res.remote.contains(name) != expect_remote {
+                return verify.Check.fail("remote", .Custom("membership"), "remote mismatch for ${name}")
+            }
+        }
+        if res.local.len() != want_local || res.remote.len() != want_remote {
+            return verify.Check.fail("oracle", .Custom("count"), "branch counts differ from oracle")
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}

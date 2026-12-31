@@ -1,0 +1,84 @@
+namespace sap
+
+priv const PR_JSON_FIELDS: str = "number,title,headRefName,author,isCrossRepository"
+
+pub layer GitHub.Live: GitHub needs { std.sys.Process, Tools } {
+    fn list_prs(dir: str) -> Vec<PullRequest> fails { Error } {
+        ensure_gh_cli()?
+        let raw = run_capture_raw(process.CommandSpec {
+            program: "gh",
+            args: ["pr", "list", "--state", "open", "--limit", "200", "--json", PR_JSON_FIELDS],
+            cwd: .Some(dir.clone()),
+        })?
+        parse_pr_list_json(raw)?
+    }
+
+    fn view_pr(dir: str, number: u64) -> PullRequest fails { Error } {
+        ensure_gh_cli()?
+        let raw = run_capture_raw(process.CommandSpec {
+            program: "gh",
+            args: ["pr", "view", "${number}", "--json", PR_JSON_FIELDS],
+            cwd: .Some(dir.clone()),
+        })?
+        parse_pr_json(raw)?
+    }
+}
+
+priv fn ensure_gh_cli() needs { Tools } fails { Error } {
+    if !Tools.has_tool("gh") {
+        fail .CommandFailed { command: "gh", detail: "gh CLI not found on PATH" }
+    }
+}
+
+priv fn parse_pr_json(raw: str) -> PullRequest fails { Error } {
+    let decoded = try { std.json.decode<GhPullRequest>(raw)? } catch {
+        err => fail .CommandFailed { command: "gh pr", detail: "failed to parse PR JSON: ${err}" },
+    }
+    to_pull_request(move decoded)?
+}
+
+priv fn parse_pr_list_json(raw: str) -> Vec<PullRequest> fails { Error } {
+    let decoded = try { std.json.decode<Vec<GhPullRequest>>(raw)? } catch {
+        err => fail .CommandFailed { command: "gh pr", detail: "failed to parse PR list JSON: ${err}" },
+    }
+    let out: Vec<PullRequest> = Vec.with_capacity(decoded.len())
+    for item in decoded {
+        out.push(to_pull_request(item.clone())?)
+    }
+    out
+}
+
+priv fn to_pull_request(move raw: GhPullRequest) -> PullRequest fails { Error } {
+    let head = raw.headRefName.trim()
+    if raw.number == 0 || head.is_empty() {
+        fail .CommandFailed {
+            command: "gh pr",
+            detail: "pull request payload missing number or headRefName",
+        }
+    }
+    let author = match raw.author {
+        .Some(a) => a.login.trim(),
+        .None => "",
+    }
+    PullRequest {
+        number: raw.number,
+        title: raw.title.trim(),
+        head_ref: head,
+        author,
+        is_cross_repo: raw.isCrossRepository,
+    }
+}
+
+@derive(std.Json)
+priv struct GhAuthor {
+    login: str = "",
+}
+
+@derive(std.Json)
+priv struct GhPullRequest {
+    number: u64,
+    title: str,
+    headRefName: str,
+    author: Option<GhAuthor> = .None,
+    isCrossRepository: bool = false,
+}

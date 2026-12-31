@@ -1,0 +1,88 @@
+namespace sap
+
+@derive(Copy, Eq)
+pub struct InitRepoOptions {
+    pub no_nix: bool = false,
+    pub verbosity: CommandVerbosity = .Interactive,
+}
+
+/// Initializes a new bare worktree repository with a locked default-branch worktree.
+pub fn init_repo(
+    cwd: str,
+    name: str,
+    branch: str,
+    options: InitRepoOptions,
+) -> Outcome needs { Workspace, Git, Tools } fails { Error } {
+    if name.is_empty() || name.starts_with("-") {
+        fail .InvalidArgument { detail: "invalid repository name: ${name}" }
+    }
+    let dir_name = worktree_dir_name_for_branch(branch)?
+    let repo_base = resolve_target_path(Workspace.resolve_dir(cwd), name)
+    Workspace.ensure_empty_or_new_dir(repo_base)?
+
+    Git.init_bare(repo_base, branch)?
+    let main_path = std.path.join(repo_base, dir_name)
+    Git.worktree_add_orphan_locked(repo_base, main_path, branch)?
+
+    Workspace.write_text(std.path.join(main_path, "README.md"), "")?
+    Git.add_and_commit(main_path, "chore: initialize repository")?
+
+    setup_repo(repo_base, options.no_nix)?
+    setup_worktree(repo_base, main_path)?
+
+    .PathReady {
+        path: main_path,
+        notes: [.InitializedRepo { repo_base, branch: branch.clone() }],
+    }
+}
+
+/// Clones a remote repository as a bare worktree container with a locked default-branch worktree.
+pub fn clone_repo(
+    cwd: str,
+    url: str,
+    dir: Option<str>,
+    options: InitRepoOptions,
+) -> Outcome needs { Workspace, Git, Tools } fails { Error } {
+    validate_url(url)?
+    let target_name = resolve_clone_target_name(url, dir)?
+    let repo_base = resolve_target_path(Workspace.resolve_dir(cwd), target_name)
+    Workspace.ensure_empty_or_new_dir(repo_base)?
+
+    let quiet = options.verbosity is .Quiet
+    Git.clone_bare(url, repo_base, quiet)?
+    Git.fetch_origin(repo_base, quiet)?
+    setup_repo(repo_base, options.no_nix)?
+
+    let main_branch = Git.main_branch(repo_base)?
+    let main_dir_name = worktree_dir_name_for_branch(main_branch)?
+    let main_path = std.path.join(repo_base, main_dir_name)
+    Git.worktree_add_locked(repo_base, main_path, main_branch)?
+
+    setup_worktree(repo_base, main_path)?
+    Git.set_upstream(main_path, main_branch)?
+
+    .PathReady {
+        path: main_path,
+        notes: [.ClonedRepo { repo_base, branch: main_branch }],
+    }
+}
+
+priv fn resolve_clone_target_name(url: str, dir: Option<str>) -> str fails { Error } {
+    match dir {
+        .Some(d) => {
+            if d.is_empty() || d.starts_with("-") {
+                fail .InvalidArgument { detail: "invalid target directory: ${d}" }
+            }
+            d.clone()
+        },
+        .None => repo_dir_from_url(url)?,
+    }
+}
+
+priv fn resolve_target_path(resolved_cwd: str, name: str) -> str {
+    if name.starts_with("/") {
+        name.clone()
+    } else {
+        std.path.join(resolved_cwd, name)
+    }
+}

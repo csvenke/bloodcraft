@@ -13,131 +13,29 @@ pub struct Worktree {
     pub prunable_reason: Option<str>,
 }
 
-priv const BRANCH_PREFIX: str = "refs/heads/"
-
-priv fn strip_prefix(s: str, prefix: str) -> Option<str> {
-    if !s.starts_with(prefix) {
-        return .None
-    }
-    .Some(s[prefix.len()..s.len()].clone())
+@derive(Eq, Show, std.Json)
+pub struct BranchList {
+    pub local: Vec<str>,
+    pub remote: Vec<str>,
 }
 
-priv fn flush_entry(mut out: Vec<Worktree>, move current: Option<Worktree>) {
-    if move current is .Some(wt) {
-        out.push(move wt)
-    }
-}
+priv const RANDOM_ADJECTIVES: [str; 24] = [
+    "amber", "brisk", "calm", "daring", "eager", "faint",
+    "gentle", "hidden", "ivory", "jolly", "kind", "lively",
+    "mellow", "nimble", "odd", "proud", "quiet", "rosy",
+    "swift", "tidy", "vivid", "witty", "young", "zesty",
+]
 
-/// Parses the output of `git worktree list --porcelain` into structured `Worktree` entries.
-pub fn parse_porcelain(input: str) -> Vec<Worktree> {
-    let out: Vec<Worktree> = []
-    let current: Option<Worktree> = .None
-
-    for raw_line in input.lines() {
-        let line = if raw_line.ends_with("\r") {
-            raw_line[0..(raw_line.len() - 1)].clone()
-        } else {
-            raw_line.clone()
-        }
-
-        if line.is_empty() {
-            flush_entry(mut out, std.mem.take(mut current))
-            continue
-        }
-
-        if strip_prefix(line, "worktree ") is .Some(path) {
-            flush_entry(mut out, std.mem.take(mut current))
-            current = .Some(Worktree {
-                path,
-                head: "",
-                branch: .None,
-                bare: false,
-                detached: false,
-                locked: false,
-                lock_reason: .None,
-                prunable: false,
-                prunable_reason: .None,
-            })
-            continue
-        }
-
-        let .Some(wt) = std.mem.take(mut current) else {
-            continue
-        }
-
-        if strip_prefix(line, "HEAD ") is .Some(head) {
-            wt.head = head
-        } else if strip_prefix(line, "branch ") is .Some(ref_name) {
-            let short = strip_prefix(ref_name, BRANCH_PREFIX) ?? ref_name
-            wt.branch = .Some(short)
-        } else if line == "bare" {
-            wt.bare = true
-        } else if line == "detached" {
-            wt.detached = true
-        } else if line == "locked" {
-            wt.locked = true
-        } else if strip_prefix(line, "locked ") is .Some(reason) {
-            wt.locked = true
-            wt.lock_reason = .Some(reason)
-        } else if line == "prunable" {
-            wt.prunable = true
-        } else if strip_prefix(line, "prunable ") is .Some(reason) {
-            wt.prunable = true
-            wt.prunable_reason = .Some(reason)
-        }
-
-        current = .Some(move wt)
-    }
-
-    flush_entry(mut out, move current)
-    out
-}
+priv const RANDOM_NOUNS: [str; 24] = [
+    "anchor", "breeze", "canyon", "drift", "ember", "forest",
+    "grove", "harbor", "island", "jewel", "meadow", "needle",
+    "orbit", "pillar", "quartz", "river", "signal", "trail",
+    "valley", "wave", "willow", "yonder", "zephyr", "harvest",
+]
 
 /// Returns the leaf directory name of a worktree path.
 pub fn worktree_name(wt: Worktree) -> str {
     std.path.file_name(wt.path) ?? wt.path.clone()
-}
-
-/// Returns the short commit hash (up to 7 characters) for a worktree HEAD.
-pub fn short_head(head: str) -> str {
-    if head.len() <= 7 {
-        return head.clone()
-    }
-    let end = head.floor_char_boundary(7)
-    head[0..end].clone()
-}
-
-/// Returns the display label for a worktree's branch/HEAD state.
-pub fn worktree_ref_label(wt: Worktree) -> str {
-    if wt.bare {
-        return "(bare)"
-    }
-    if wt.branch is .Some(b) {
-        return b.clone()
-    }
-    if wt.detached {
-        let sha = short_head(wt.head)
-        if sha.is_empty() {
-            return "(detached)"
-        }
-        return "detached@${sha}"
-    }
-    "(unknown)"
-}
-
-/// Returns human-readable status badges for a worktree (e.g. "locked, prunable").
-pub fn worktree_flags(wt: Worktree) -> Vec<str> {
-    let flags: Vec<str> = []
-    if wt.bare {
-        flags.push("bare")
-    }
-    if wt.locked {
-        flags.push("locked")
-    }
-    if wt.prunable {
-        flags.push("prunable")
-    }
-    flags
 }
 
 /// Validates a worktree directory name: single safe path component, not starting with `-`,
@@ -248,10 +146,7 @@ pub fn resolve_add_branch(
     if explicit_branch is .Some(b) {
         return b.clone()
     }
-    if existing {
-        return worktree_name.clone()
-    }
-    if branch_type.is_empty() {
+    if existing || branch_type.is_empty() {
         return worktree_name.clone()
     }
     "${branch_type}/${worktree_name}"
@@ -292,8 +187,7 @@ pub fn prunable_branches(worktrees: [Worktree]) -> Vec<str> {
     out
 }
 
-/// Matches a user query against non-bare worktrees by exact dir name, exact branch,
-/// or exact path.
+/// Matches a user query against non-bare worktrees by exact dir name, exact branch, or exact path.
 pub fn match_worktree(worktrees: [Worktree], query: str) -> Option<Worktree> {
     let candidates = non_bare_worktrees(worktrees)
     for wt in candidates {
@@ -316,124 +210,21 @@ pub fn match_worktree(worktrees: [Worktree], query: str) -> Option<Worktree> {
     .None
 }
 
-priv fn is_within_path(dir: str, root: str) -> bool {
-    !dir.is_empty() && (dir == root || dir.starts_with("${root}/"))
-}
-
-priv fn pad_right(s: str, target_chars: u64) -> str {
-    let cur = std.text.char_count(s)
-    if cur >= target_chars {
-        return s.clone()
-    }
-    let out = s.clone()
-    for _ in 0..(target_chars - cur) {
-        out.push(" ")
-    }
-    out
-}
-
-/// Formats worktrees as an aligned human-readable table.
-pub fn format_worktree_table(worktrees: [Worktree], current_dir: str) -> Vec<str> {
-    let names: Vec<str> = []
-    let refs: Vec<str> = []
-    let flags_col: Vec<str> = []
-    let markers: Vec<str> = []
-
-    let max_name: u64 = 0
-    let max_ref: u64 = 0
-
+/// Finds the non-bare worktree containing `cwd`, if any.
+pub fn find_current_worktree(worktrees: [Worktree], cwd: str) -> Option<Worktree> {
     for wt in worktrees {
-        let name = worktree_name(wt)
-        let ref_lbl = worktree_ref_label(wt)
-        let fl = worktree_flags(wt)
-        let fl_str = if fl.is_empty() { "" } else { "[${std.text.join(fl, ", ")}]" }
-        let is_cur = !wt.bare && is_within_path(current_dir, wt.path)
-        let marker = if is_cur { "*" } else { " " }
-
-        max_name = std.num.max(max_name, std.text.char_count(name))
-        max_ref = std.num.max(max_ref, std.text.char_count(ref_lbl))
-
-        names.push(move name)
-        refs.push(move ref_lbl)
-        flags_col.push(move fl_str)
-        markers.push(move marker)
-    }
-
-    let lines: Vec<str> = []
-    for i in 0..worktrees.len() {
-        let wt = worktrees[i]
-        let line = "${markers[i]} ${pad_right(names[i], max_name)}  ${pad_right(refs[i], max_ref)}  ${wt.path}"
-        if !flags_col[i].is_empty() {
-            line.push("  ")
-            line.push(flags_col[i])
+        if !wt.bare && is_within_path(cwd, wt.path) {
+            return .Some(wt.clone())
         }
-        lines.push(move line)
     }
-    lines
+    .None
 }
-
-@derive(Eq, Show, std.Json)
-pub struct BranchList {
-    pub local: Vec<str>,
-    pub remote: Vec<str>,
-}
-
-priv const RANDOM_ADJECTIVES: [str; 24] = [
-    "amber", "brisk", "calm", "daring", "eager", "faint",
-    "gentle", "hidden", "ivory", "jolly", "kind", "lively",
-    "mellow", "nimble", "odd", "proud", "quiet", "rosy",
-    "swift", "tidy", "vivid", "witty", "young", "zesty",
-]
-
-priv const RANDOM_NOUNS: [str; 24] = [
-    "anchor", "breeze", "canyon", "drift", "ember", "forest",
-    "grove", "harbor", "island", "jewel", "meadow", "needle",
-    "orbit", "pillar", "quartz", "river", "signal", "trail",
-    "valley", "wave", "willow", "yonder", "zephyr", "harvest",
-]
 
 /// Formats a `<adjective>-<noun>` worktree name from table indices (modulo table length).
 pub fn random_worktree_name_at(adj_idx: u64, noun_idx: u64) -> str {
     let adj = RANDOM_ADJECTIVES[adj_idx % 24]
     let noun = RANDOM_NOUNS[noun_idx % 24]
     "${adj}-${noun}"
-}
-
-/// Parses raw `git for-each-ref --format=%(refname:short) refs/remotes/origin/` lines
-/// into clean branch names (stripping `origin/` and ignoring `HEAD`/`origin`).
-pub fn parse_remote_branch_lines(raw: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let seen: Set<str> = Set.new()
-    for raw_line in raw.lines() {
-        let trimmed = raw_line.trim()
-        if trimmed.is_empty() || trimmed == "origin" || trimmed == "origin/HEAD" || trimmed.contains("->") {
-            continue
-        }
-        let branch = strip_prefix(trimmed, "origin/") ?? trimmed
-        if branch.is_empty() || branch == "HEAD" {
-            continue
-        }
-        if seen.insert(branch.clone()) {
-            out.push(move branch)
-        }
-    }
-    out
-}
-
-/// Parses raw `git for-each-ref --format=%(refname:short) refs/heads/` lines into clean branch names.
-pub fn parse_local_branch_lines(raw: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let seen: Set<str> = Set.new()
-    for raw_line in raw.lines() {
-        let branch = raw_line.trim()
-        if branch.is_empty() {
-            continue
-        }
-        if seen.insert(branch.clone()) {
-            out.push(move branch)
-        }
-    }
-    out
 }
 
 /// Filters local and remote branches to those not currently checked out in any worktree.
@@ -477,14 +268,6 @@ pub fn filter_available_branches(
     BranchList { local, remote }
 }
 
-/// Formats available local and remote branches for human-readable terminal output.
-pub fn format_branch_list(branches: BranchList) -> Vec<str> {
-    let lines: Vec<str> = []
-    for b in branches.local {
-        lines.push(b.clone())
-    }
-    for b in branches.remote {
-        lines.push("${b}  (remote)")
-    }
-    lines
+priv fn is_within_path(dir: str, root: str) -> bool {
+    !dir.is_empty() && (dir == root || dir.starts_with("${root}/"))
 }
