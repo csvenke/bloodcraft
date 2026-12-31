@@ -1,0 +1,195 @@
+namespace llm
+
+test "format_error covers all domain error variants" {
+    assert format_error(.NoApiKey).contains("OPENROUTER_API_KEY")
+    assert format_error(.InvalidHeader { detail: "bad" }) == "failed to create request: bad"
+    assert format_error(.Http { status: 500u16, body: "boom" }) == "500: boom"
+    assert format_error(.Network { detail: "timeout" }) == "timeout"
+    assert format_error(.Parse { detail: "eof" }) == "failed to parse response: eof"
+    assert format_error(.Api { message: "rate limit" }) == "rate limit"
+    assert format_error(.Usage { message: "need text" }) == "need text"
+    assert format_error(.NoChangesToAmend) == "no changes found to amend"
+    assert format_error(.NoStagedChanges).contains("git add")
+    assert format_error(.MissingGhCli).contains("gh CLI")
+    assert format_error(.BaseBranchNotFound { candidates: [] }) == "unable to resolve pull request base branch"
+    assert format_error(.BaseBranchNotFound { candidates: ["origin/main", "main"] })
+        == "unable to resolve pull request base branch from candidates: origin/main, main"
+    assert format_error(.EmptyDiff { base: "origin/main" }).contains("origin/main")
+    assert format_error(.ParsePr { detail: "missing tag" }).contains("missing tag")
+    assert format_error(.InvalidPr { detail: "empty" }) == "empty"
+    assert format_error(.CommandFailed { command: "git", detail: "fail" }) == "git: fail"
+}
+
+test "cli help lists ask, commit, and gh subcommands" {
+    let help = cli.help(llm_cli_spec(), cli.ROOT_CMD, .Short)
+    assert help.contains("ask")
+    assert help.contains("commit")
+    assert help.contains("gh")
+}
+
+test "parse_cli_command parses version, ask with hyphens, commit flags, and nested gh pr" {
+    assert parse_cli_command(["-v"])? == .PrintVersion
+    assert parse_cli_command(["--version"])? == .PrintVersion
+    assert parse_cli_command([])? == .ShowHelp
+
+    assert parse_cli_command(["ask", "how", "does", "-v", "work?"])?
+        == .RunLlm(.Ask { words: ["how", "does", "-v", "work?"] })
+
+    assert parse_cli_command(["commit"])?
+        == .RunLlm(.Commit { mode: .New, action: .CreateCommit })
+    assert parse_cli_command(["commit", "-a"])?
+        == .RunLlm(.Commit { mode: .Amend, action: .CreateCommit })
+    assert parse_cli_command(["commit", "--amend"])?
+        == .RunLlm(.Commit { mode: .Amend, action: .CreateCommit })
+    assert parse_cli_command(["commit", "-p"])?
+        == .RunLlm(.Commit { mode: .New, action: .PrintDraft })
+    assert parse_cli_command(["commit", "--print"])?
+        == .RunLlm(.Commit { mode: .New, action: .PrintDraft })
+    assert parse_cli_command(["commit", "-a", "-p"])?
+        == .RunLlm(.Commit { mode: .Amend, action: .PrintDraft })
+    assert parse_cli_command(["gh", "pr"])? == .RunLlm(.OpenPr)
+
+    assert (try parse_cli_command(["gh", "issue"])).is_err()
+    assert (try parse_cli_command(["gh", "pr", "--extra"])).is_err()
+}
+
+test "run_cli prints version and short help without requiring an API key" {
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Empty,
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(FakeGitState {}),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        assert run_cli(["--version"], "9.9.9", false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        assert run_cli([], "9.9.9", false) == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("Usage: llm <command> [options]")
+    }
+}
+
+test "run_cli runs ask and reports missing API key" {
+    let env = std.sys.EnvMap.from([("OPENROUTER_API_KEY", "test-key")])?
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(FakeGitState {}),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/api/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"Use rg."}}]}"#,
+        )
+        assert run_cli(["ask", "how", "to", "grep?"], "9.9.9", false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "Use rg.\n"
+    }
+
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Empty,
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(FakeGitState {}),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        assert run_cli(["ask", "hello"], "9.9.9", false) == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no API key found")
+    }
+}
+
+test "run_cli runs gh pr end-to-end and prints PR URL" {
+    let env = std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "ant-key")])?
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(FakeGitState { diff_range: "diff --git a/x b/x" }),
+        GitHub.Fake(FakeGitHubState { create_output: "https://github.com/example/repo/pull/99" }),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/messages",
+            200,
+            r#"{"content":[{"text":"<title>Add feature</title>\n<body>## Summary\n- Done</body>"}]}"#,
+        )
+        assert run_cli(["gh", "pr"], "9.9.9", false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "https://github.com/example/repo/pull/99\n"
+    }
+}
+
+test "run_cli runs commit, commit -a, commit -p, and commit -a -p end-to-end" {
+    let commit_git = FakeGitState {
+        staged_diff: "diff --git a/a b/a",
+        rev_diff: "diff --git a/b b/b",
+        branch: "feat/ABC-7-demo",
+        has_parent: true,
+    }
+
+    let env1 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env1),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(commit_git.clone()),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"feat: amend commit"}}]}"#,
+        )
+        assert run_cli(["commit", "-a"], "9.9.9", false) == 0u8
+        let snap = GitSpy.snapshot()
+        assert snap.committed_msg == .Some("feat: amend commit")
+        assert snap.committed_mode == .Some(.Amend)
+    }
+
+    let env2 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env2),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(commit_git.clone()),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"  feat: printed commit  \n"}}]}"#,
+        )
+        assert run_cli(["commit", "-p"], "9.9.9", false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "feat: printed commit\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert GitSpy.snapshot().committed_msg == .None
+    }
+
+    let env3 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env3),
+        http.Client.Stub(.empty()),
+        std.tasks.Tasks.Deterministic,
+        Git.Fake(move commit_git),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"fix: amended print"}}]}"#,
+        )
+        assert run_cli(["commit", "-a", "-p"], "9.9.9", false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "fix: amended print\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert GitSpy.snapshot().committed_msg == .None
+    }
+}

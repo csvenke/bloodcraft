@@ -1,0 +1,218 @@
+namespace llm
+
+test "select_provider_config enforces API key precedence and fails when none set" {
+    assert (try select_provider_config(.None, .None, .None, .None)) == .Err(.NoApiKey)
+
+    let or_cfg = select_provider_config(.Some("or"), .Some("zen"), .Some("ant"), .Some("oai"))?
+    assert or_cfg.kind == .OpenRouter
+    assert or_cfg.api_key == "or"
+
+    let zen_cfg = select_provider_config(.None, .Some("zen"), .Some("ant"), .Some("oai"))?
+    assert zen_cfg.kind == .OpencodeZen
+    assert zen_cfg.endpoint == "https://opencode.ai/zen/v1/messages"
+    assert zen_cfg.model == "claude-haiku-4-5"
+
+    let ant_cfg = select_provider_config(.None, .None, .Some("ant"), .Some("oai"))?
+    assert ant_cfg.kind == .Anthropic
+    assert ant_cfg.endpoint == "https://api.anthropic.com/v1/messages"
+
+    let oai_cfg = select_provider_config(.None, .None, .None, .Some("oai"))?
+    assert oai_cfg.kind == .OpenAI
+    assert oai_cfg.endpoint == "https://api.openai.com/v1/chat/completions"
+    assert oai_cfg.model == "gpt-4o-mini"
+}
+
+test "resolve_provider_config ignores empty env values" {
+    let env = std.sys.EnvMap.from([
+        ("OPENROUTER_API_KEY", ""),
+        ("OPENCODE_ZEN_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("OPENAI_API_KEY", "sk-openai"),
+    ])?
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg = resolve_provider_config()?
+        assert cfg.kind == .OpenAI
+        assert cfg.api_key == "sk-openai"
+    }
+}
+
+test "build_openai_messages and truncate_error_body handle edge cases" {
+    assert build_openai_messages("", "hello") == [Message { role: "user", content: "hello" }]
+    assert build_openai_messages("be concise", "hello") == [
+        Message { role: "system", content: "be concise" },
+        Message { role: "user", content: "hello" },
+    ]
+
+    assert truncate_error_body("short", 10) == "short"
+    assert truncate_error_body("abcdef", 4) == "abcd..."
+    // "é" is 2 UTF-8 bytes; cutting at 2 lands inside "é" -> floor is 1.
+    assert truncate_error_body("aéb", 2) == "a..."
+}
+
+test "complete_with_config sends OpenRouter and Anthropic requests and parses responses" {
+    let openrouter = ProviderConfig {
+        kind: .OpenRouter,
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        model: "anthropic/claude-haiku-4.5",
+        api_key: "secret-or",
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/api/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"Blood is fast."}}]}"#,
+        )
+        assert complete_with_config(openrouter, "sys", "why blood?")? == "Blood is fast."
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert reqs[0].headers.get("authorization") == .Some("Bearer secret-or")
+    }
+
+    let anthropic = ProviderConfig {
+        kind: .Anthropic,
+        endpoint: "https://api.anthropic.com/v1/messages",
+        model: "claude-haiku-4-5",
+        api_key: "secret-ant",
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/messages",
+            200,
+            r#"{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"actual "},{"type":"text","text":"answer"}]}"#,
+        )
+        assert complete_with_config(anthropic, "", "hi")? == "actual answer"
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert reqs[0].headers.get("x-api-key") == .Some("secret-ant")
+        assert reqs[0].headers.get("anthropic-version") == .Some("2023-06-01")
+    }
+}
+
+test "complete_with_config handles HTTP errors, API error payloads, empty choices, and null content" {
+    let oai = openai_test_config()
+
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 400, "bad request")
+        assert (try complete_with_config(oai, "", "ping"))
+            == .Err(.Http { status: 400u16, body: "bad request" })
+    }
+
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"error":{"message":"invalid model"}}"#,
+        )
+        assert (try complete_with_config(oai, "", "ping"))
+            == .Err(.Api { message: "invalid model" })
+    }
+
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, r#"{"choices":[]}"#)
+        assert complete_with_config(oai, "", "ping")? == ""
+    }
+
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":null}}]}"#,
+        )
+        assert complete_with_config(oai, "", "ping")? == ""
+    }
+
+    let zen = ProviderConfig {
+        kind: .OpencodeZen,
+        endpoint: "https://opencode.ai/zen/v1/messages",
+        model: "claude-haiku-4-5",
+        api_key: "zen-test",
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/zen/v1/messages", 200, r#"{"content":[]}"#)
+        assert complete_with_config(zen, "sys", "ping")? == ""
+    }
+}
+
+test "http.Client.Retry retries transient 503, 429, and transport errors but skips 400" {
+    let cfg = openai_test_config()
+
+    provide {
+        std.sys.Clock.Test,
+        http.Client.Stub(.empty()),
+        http.Client.Retry(provider_retry_config()),
+    } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 503, "temporarily unavailable")
+        assert (try complete_with_config(cfg, "", "ping"))
+            == .Err(.Http { status: 503u16, body: "temporarily unavailable" })
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+
+    provide {
+        std.sys.Clock.Test,
+        http.Client.Stub(.empty()),
+        http.Client.Retry(provider_retry_config()),
+    } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 429, "rate limited")
+        assert (try complete_with_config(cfg, "", "ping"))
+            == .Err(.Http { status: 429u16, body: "rate limited" })
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+
+    provide {
+        std.sys.Clock.Test,
+        http.Client.Stub(.empty()),
+        http.Client.Retry(provider_retry_config()),
+    } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 400, "bad request")
+        assert (try complete_with_config(cfg, "", "ping"))
+            == .Err(.Http { status: 400u16, body: "bad request" })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+
+    let attempts = Shared.new_mutex(0u64)
+    defer Shared.release_mutex(move attempts)
+
+    provide {
+        std.sys.Clock.Test,
+        http.Client.Stub(.empty()),
+        FailFirstOpen(attempts),
+        http.Client.Retry(provider_retry_config()),
+    } {
+        http.ClientStubCtrl.on_post(
+            "/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"recovered"}}]}"#,
+        )
+        assert complete_with_config(cfg, "", "ping")? == "recovered"
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    assert Shared.with_mutex(attempts) { c => c } == 2
+}
+
+priv fn openai_test_config() -> ProviderConfig {
+    ProviderConfig {
+        kind: .OpenAI,
+        endpoint: "https://api.openai.com/v1/chat/completions",
+        model: "gpt-4o-mini",
+        api_key: "sk-test",
+    }
+}
+
+priv layer FailFirstOpen(calls: Shared<Mutex<u64>>): http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let n = Shared.with_mutex(calls) { mut c =>
+            c += 1
+            c
+        }
+        if n == 1u64 {
+            fail .Request {
+                method: req.method,
+                url: req.url.clone(),
+                kind: .Transport { detail: "connection reset by peer" },
+            }
+        }
+        http.Client.open(req)?
+    }
+
+    ..
+}

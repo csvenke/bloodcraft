@@ -1,0 +1,52 @@
+namespace llm
+
+priv const EMPTY_TREE_SHA: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+/// Drafts a commit message from the staged (or amend) diff, and either returns
+/// the draft or creates the git commit.
+pub fn draft_commit(mode: CommitMode, action: CommitAction) -> CommitOutcome needs {
+    Provider,
+    Git,
+} fails { Error } {
+    let diff = load_commit_diff(mode)?
+    if diff.is_empty() {
+        fail empty_diff_error(mode)
+    }
+
+    let branch_res: Result<str, Error> = try Git.current_branch()
+    let branch = branch_res.ok() ?? ""
+    let prompt = build_commit_prompt(diff, branch)
+
+    let message = Provider.complete(COMMIT_SYSTEM_PROMPT, prompt)?.trim()
+    if message.is_empty() {
+        fail .Api { message: "provider returned an empty commit message" }
+    }
+
+    match action {
+        .PrintDraft => .Drafted(message),
+        .CreateCommit => {
+            Git.commit(message, mode)?
+            .Committed
+        },
+    }
+}
+
+priv fn load_commit_diff(mode: CommitMode) -> str needs { Git } fails { Error } {
+    match mode {
+        .New => Git.staged_diff()?,
+        .Amend => {
+            if Git.has_parent_commit() {
+                Git.diff_from_revision("HEAD~1")?
+            } else {
+                Git.diff_from_revision(EMPTY_TREE_SHA)?
+            }
+        },
+    }
+}
+
+priv fn empty_diff_error(mode: CommitMode) -> Error {
+    match mode {
+        .New => .NoStagedChanges,
+        .Amend => .NoChangesToAmend,
+    }
+}

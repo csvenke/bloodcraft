@@ -1,0 +1,5 @@
+namespace llm
+
+pub shareable service Provider {
+    fn complete(system: str, user_msg: str) -> str fails { Error }
+}

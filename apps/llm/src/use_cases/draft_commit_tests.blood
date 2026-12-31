@@ -1,0 +1,183 @@
+namespace llm
+
+test "draft_commit stages diff and commits generated message" {
+    let initial = FakeGitState {
+        staged_diff: "some changes",
+        branch: "feature/PROJ-123-fix",
+    }
+
+    provide { Provider.Recording("fix: resolve bug"), Git.Fake(move initial) } {
+        assert draft_commit(.New, .CreateCommit)? == .Committed
+        let calls = GitSpy.snapshot()
+        assert calls.committed_msg == .Some("fix: resolve bug")
+        assert calls.committed_mode == .Some(.New)
+    }
+}
+
+test "draft_commit with PrintDraft returns trimmed message without committing" {
+    let staged = FakeGitState { staged_diff: "some changes", branch: "feature/add-print" }
+    provide { Provider.Recording("  feat(llm): add print flag\n"), Git.Fake(move staged) } {
+        assert draft_commit(.New, .PrintDraft)? == .Drafted("feat(llm): add print flag")
+        assert GitSpy.snapshot().committed_msg == .None
+    }
+
+    let amend = FakeGitState { rev_diff: "amend diff", branch: "master", has_parent: true }
+    provide { Provider.Recording("  fix(llm): amended draft\n"), Git.Fake(move amend) } {
+        assert draft_commit(.Amend, .PrintDraft)? == .Drafted("fix(llm): amended draft")
+        let snap = GitSpy.snapshot()
+        assert snap.used_revision == .Some("HEAD~1")
+        assert snap.committed_msg == .None
+    }
+}
+
+test "draft_commit amend uses HEAD~1 with parent and empty tree for root commit" {
+    let with_parent = FakeGitState { rev_diff: "amend diff", branch: "master", has_parent: true }
+    provide { Provider.Recording("feat: amended"), Git.Fake(move with_parent) } {
+        assert draft_commit(.Amend, .CreateCommit)? == .Committed
+        let snap = GitSpy.snapshot()
+        assert snap.used_revision == .Some("HEAD~1")
+        assert snap.committed_mode == .Some(.Amend)
+        assert snap.committed_msg == .Some("feat: amended")
+    }
+
+    let root = FakeGitState { rev_diff: "initial diff", branch: "master", has_parent: false }
+    provide { Provider.Recording("feat: root commit"), Git.Fake(move root) } {
+        assert draft_commit(.Amend, .CreateCommit)? == .Committed
+        let snap = GitSpy.snapshot()
+        assert snap.used_revision == .Some(EMPTY_TREE_SHA)
+        assert snap.committed_mode == .Some(.Amend)
+    }
+}
+
+test "draft_commit fails on empty diff, provider error, empty reply, and git commit error" {
+    provide { Provider.Recording("unused"), Git.Fake(FakeGitState {}) } {
+        assert (try draft_commit(.New, .CreateCommit)) == .Err(.NoStagedChanges)
+        assert (try draft_commit(.Amend, .CreateCommit)) == .Err(.NoChangesToAmend)
+    }
+
+    let failing_git = FakeGitState { staged_diff: "changes", branch: "master", fail_commit: true }
+    provide { Provider.Failing(.Api { message: "API error" }), Git.Fake(failing_git.clone()) } {
+        assert (try draft_commit(.New, .CreateCommit)) == .Err(.Api { message: "API error" })
+    }
+
+    provide { Provider.Recording("feat: test"), Git.Fake(move failing_git) } {
+        assert (try draft_commit(.New, .CreateCommit)).is_err()
+    }
+
+    let empty_reply_git = FakeGitState { staged_diff: "changes", branch: "master" }
+    provide { Provider.Recording("   \n  "), Git.Fake(move empty_reply_git) } {
+        assert (try draft_commit(.New, .CreateCommit))
+            == .Err(.Api { message: "provider returned an empty commit message" })
+        assert GitSpy.snapshot().committed_msg == .None
+    }
+}
+
+pub struct FakeGitState {
+    pub staged_diff: str = "",
+    pub rev_diff: str = "",
+    pub branch: str = "feature/test",
+    pub default_branch: str = "origin/main",
+    pub default_branch_fails: bool = false,
+    pub accepted_base: str = "",
+    pub merge_base: str = "abc123",
+    pub merge_base_fails: bool = false,
+    pub diff_range: str = "diff content",
+    pub has_parent: bool = false,
+    pub has_upstream: bool = true,
+    pub upstream_fails: bool = false,
+    pub push_fails: bool = false,
+    pub fail_commit: bool = false,
+    pub committed_msg: Option<str> = .None,
+    pub committed_mode: Option<CommitMode> = .None,
+    pub used_revision: Option<str> = .None,
+    pub pushed_branch: Option<str> = .None,
+}
+
+pub service GitSpy {
+    fn snapshot() -> FakeGitState
+}
+
+pub layer Git.Fake(move initial: FakeGitState): Git, GitSpy {
+    let state: Shared<Mutex<FakeGitState>> = Shared.new_mutex(move initial)
+
+    fn staged_diff() -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.staged_diff.clone() }
+    }
+
+    fn diff_from_revision(revision: str) -> str fails { Error } {
+        Shared.with_mutex(state) { mut s =>
+            s.used_revision = .Some(revision.clone())
+            s.rev_diff.clone()
+        }
+    }
+
+    fn current_branch() -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.branch.clone() }
+    }
+
+    fn default_branch() -> str fails { Error } {
+        let (fails, val) = Shared.with_mutex(state) { s =>
+            (s.default_branch_fails, s.default_branch.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "git rev-parse", detail: "no default" }
+        }
+        val
+    }
+
+    fn merge_base(base: str, _head: str) -> str fails { Error } {
+        let (fails, accepted, mb) = Shared.with_mutex(state) { s =>
+            (s.merge_base_fails, s.accepted_base.clone(), s.merge_base.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "git merge-base", detail: "no merge base" }
+        }
+        if !accepted.is_empty() && base != accepted {
+            fail .CommandFailed { command: "git merge-base", detail: "not ${accepted}" }
+        }
+        mb
+    }
+
+    fn diff_range(_from: str, _to: str) -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.diff_range.clone() }
+    }
+
+    fn has_parent_commit() -> bool {
+        Shared.with_mutex(state) { s => s.has_parent }
+    }
+
+    fn has_upstream(_branch: str) -> bool fails { Error } {
+        let (fails, has_up) = Shared.with_mutex(state) { s =>
+            (s.upstream_fails, s.has_upstream)
+        }
+        if fails {
+            fail .CommandFailed { command: "git for-each-ref", detail: "failed" }
+        }
+        has_up
+    }
+
+    fn push_with_upstream(branch: str) fails { Error } {
+        let fails = Shared.with_mutex(state) { mut s =>
+            s.pushed_branch = .Some(branch.clone())
+            s.push_fails
+        }
+        if fails {
+            fail .CommandFailed { command: "git push", detail: "permission denied" }
+        }
+    }
+
+    fn commit(msg: str, mode: CommitMode) fails { Error } {
+        let should_fail = Shared.with_mutex(state) { mut s =>
+            s.committed_msg = .Some(msg.clone())
+            s.committed_mode = .Some(mode)
+            s.fail_commit
+        }
+        if should_fail {
+            fail .CommandFailed { command: "git commit", detail: "commit failed" }
+        }
+    }
+
+    fn snapshot() -> FakeGitState {
+        Shared.with_mutex(state) { s => s.clone() }
+    }
+}

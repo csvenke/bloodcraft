@@ -1,5 +1,23 @@
 namespace llm
 
+@derive(Copy, Eq, Show)
+pub enum CommitMode {
+    New,
+    Amend,
+}
+
+@derive(Copy, Eq, Show)
+pub enum CommitAction {
+    CreateCommit,
+    PrintDraft,
+}
+
+@derive(Eq, Show)
+pub enum CommitOutcome {
+    Drafted(str),
+    Committed,
+}
+
 pub const COMMIT_SYSTEM_PROMPT: str = """
 You generate git commit messages following the conventional commits format for semantic versioning. You receive a git diff as input and respond with ONLY the commit message — no explanation, no commentary, no markdown fences.
 
@@ -92,15 +110,55 @@ Never include back-ticks in final commit
 - Reference issues in the footer if an issue number is available
 """
 
-pub const PR_SYSTEM_PROMPT: str = """
-You generate GitHub pull request metadata from a git diff. Respond with ONLY the following XML-like format and no other text:
+pub fn build_commit_prompt(diff: str, branch: str) -> str {
+    if diff.is_empty() {
+        return ""
+    }
 
-<title>concise PR title</title>
-<body>markdown PR description</body>
+    let issue = extract_issue_key(branch)
+    if !issue.is_empty() {
+        return "Branch: ${branch} (Issue: ${issue})\n\n${diff}"
+    }
 
-Rules:
-- Keep the title concise and action-oriented.
-- Body should summarize intent and key changes in markdown.
-- Never include code fences around the response.
-- Never include explanations outside the required tags.
-"""
+    diff.clone()
+}
+
+/// Extracts the first issue key matching `[A-Z]+-\d+` from a branch name.
+pub fn extract_issue_key(branch: str) -> str {
+    let n = branch.len()
+    let i: u64 = 0
+
+    while i < n {
+        if !is_ascii_upper(branch.byte(i)) {
+            i += 1
+            continue
+        }
+
+        let start = i
+        while i < n && is_ascii_upper(branch.byte(i)) {
+            i += 1
+        }
+        if i < n && branch.byte(i) == '-' {
+            let dash = i
+            i += 1
+            let digit_start = i
+            while i < n && is_ascii_digit(branch.byte(i)) {
+                i += 1
+            }
+            if i > digit_start {
+                return branch[start..i].clone()
+            }
+            i = dash + 1
+        }
+    }
+
+    ""
+}
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}

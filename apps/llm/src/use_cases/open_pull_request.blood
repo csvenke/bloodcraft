@@ -1,0 +1,96 @@
+namespace llm
+
+/// Generates pull request metadata from the current branch diff and creates or updates the PR on GitHub.
+pub fn open_pull_request() -> PrOutcome needs { Provider, Git, GitHub } fails { Error } {
+    let branch_res: Result<str, Error> = try Git.current_branch()
+    let branch = branch_res.ok() ?? ""
+    let pr = generate_pull_request(branch)?
+    publish_pull_request(pr, branch)?
+}
+
+priv fn generate_pull_request(branch: str) -> PullRequest needs {
+    Provider,
+    Git,
+    GitHub,
+} fails { Error } {
+    if !GitHub.has_gh_cli() {
+        fail .MissingGhCli
+    }
+
+    let (base, merge_base) = resolve_base_branch()?
+    let diff = Git.diff_range(merge_base, "HEAD")?
+
+    if diff.trim().is_empty() {
+        fail .EmptyDiff { base }
+    }
+
+    let effective_branch = if branch.is_empty() { "HEAD" } else { branch.clone() }
+    let prompt = build_pr_prompt(diff, effective_branch, base)
+
+    let raw = Provider.complete(PR_SYSTEM_PROMPT, prompt)?
+    parse_pull_request(raw)?
+}
+
+priv fn publish_pull_request(pr: PullRequest, branch: str) -> PrOutcome needs {
+    Git,
+    GitHub,
+} fails { Error } {
+    if pr.title.trim().is_empty() {
+        fail .InvalidPr { detail: "pull request title is required" }
+    }
+    if pr.body.trim().is_empty() {
+        fail .InvalidPr { detail: "pull request body is required" }
+    }
+
+    if !branch.is_empty() {
+        ensure_branch_pushed(branch)?
+    }
+
+    if GitHub.pr_exists() {
+        GitHub.pr_edit(pr.title, pr.body)?
+        return .Updated
+    }
+
+    let url = GitHub.pr_create(pr.title, pr.body)?
+    .Created { url }
+}
+
+priv fn ensure_branch_pushed(branch: str) needs { Git } fails { Error } {
+    if !Git.has_upstream(branch)? {
+        Git.push_with_upstream(branch)?
+    }
+}
+
+priv fn resolve_base_branch() -> (str, str) needs { Git } fails { Error } {
+    let candidates = collect_base_branch_candidates()
+
+    for candidate in candidates.view_of() {
+        let mb_res: Result<str, Error> = try Git.merge_base(candidate, "HEAD")
+        if mb_res.ok() is .Some(mb) {
+            if !mb.is_empty() {
+                return (candidate.clone(), mb)
+            }
+        }
+    }
+
+    fail .BaseBranchNotFound { candidates }
+}
+
+priv fn collect_base_branch_candidates() -> Vec<str> needs { Git } {
+    let candidates: Vec<str> = []
+    let default_res: Result<str, Error> = try Git.default_branch()
+    if default_res.ok() is .Some(default_branch) {
+        if !default_branch.is_empty() {
+            candidates.push(default_branch)
+        }
+    }
+
+    let fallbacks: [str; 4] = ["origin/main", "origin/master", "main", "master"]
+    for fallback in fallbacks {
+        if !candidates.contains(fallback) {
+            candidates.push(fallback.clone())
+        }
+    }
+
+    candidates
+}

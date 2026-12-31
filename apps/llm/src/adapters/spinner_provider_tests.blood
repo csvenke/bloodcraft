@@ -1,0 +1,61 @@
+namespace llm
+
+test "Provider.WithSpinner prints dots while waiting and appends newline" {
+    provide {
+        std.sys.Stdio.Capture,
+        std.tasks.Tasks.Deterministic,
+        SlowTestProvider,
+        Provider.WithSpinner,
+    } {
+        assert Provider.complete("", "wait")? == "slow reply"
+        assert std.sys.Stdio.Capture.stderr_text()? == "..\n"
+    }
+}
+
+test "Provider.WithSpinner omits newline when response finishes before first dot" {
+    provide {
+        std.sys.Stdio.Capture,
+        std.tasks.Tasks.Deterministic,
+        FastTestProvider,
+        Provider.WithSpinner,
+    } {
+        assert Provider.complete("", "quick")? == "fast reply"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "Provider.WithSpinner appends newline and propagates provider failure" {
+    provide {
+        std.sys.Stdio.Capture,
+        std.tasks.Tasks.Deterministic,
+        SlowFailingProvider,
+        Provider.WithSpinner,
+    } {
+        assert (try Provider.complete("", "fail")) == .Err(.Api { message: "upstream boom" })
+        assert std.sys.Stdio.Capture.stderr_text()? == ".\n"
+    }
+}
+
+priv layer FastTestProvider: Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        "fast reply"
+    }
+}
+
+priv layer SlowTestProvider: Provider needs { std.tasks.Tasks } {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        try { std.tasks.sleep(std.time.millis(1250))? } catch {
+            std.tasks.Cancelled {} => fail .Network { detail: "cancelled" },
+        }
+        "slow reply"
+    }
+}
+
+priv layer SlowFailingProvider: Provider needs { std.tasks.Tasks } {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        try { std.tasks.sleep(std.time.millis(600))? } catch {
+            std.tasks.Cancelled {} => fail .Network { detail: "cancelled" },
+        }
+        fail .Api { message: "upstream boom" }
+    }
+}

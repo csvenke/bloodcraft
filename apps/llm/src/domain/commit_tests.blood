@@ -1,0 +1,73 @@
+namespace llm
+
+test "extract_issue_key finds JIRA-style keys in branch names" {
+    assert extract_issue_key("feature/PROJ-123-add-feature") == "PROJ-123"
+    assert extract_issue_key("feature/add-feature") == ""
+    assert extract_issue_key("ABC-1/DEF-2") == "ABC-1"
+    assert extract_issue_key("BAD-x/OK-42") == "OK-42"
+    assert extract_issue_key("lowercase-123") == ""
+}
+
+test "build_commit_prompt includes branch and issue when present" {
+    assert build_commit_prompt("diff", "feature/PROJ-123-add-feature")
+        == "Branch: feature/PROJ-123-add-feature (Issue: PROJ-123)\n\ndiff"
+    assert build_commit_prompt("diff", "feature/add-feature") == "diff"
+    assert build_commit_prompt("", "main") == ""
+}
+
+test "verify: extract_issue_key finds injected keys and ignores lowercase branches across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "found_issue")
+    rt.expect(.Sometimes, "no_issue")
+
+    let proof = verify.simulate_with(
+        "extract_issue_key",
+        verify.CampaignOptions { seed: 67u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let left = pick_lower_segment(mut t, 12)
+        let right = pick_lower_segment(mut t, 12)
+        if t.pick(2) == 0 {
+            let letters = pick_upper(mut t, 1, 6)
+            let num = t.pick(99_999) + 1
+            let key = "${letters}-${num}"
+            let branch = "${left}/${key}-${right}"
+            if extract_issue_key(branch) != key {
+                return verify.Check.fail("found", .Custom("mismatch"), "missed ${key} in ${branch}")
+            }
+            let _ = rt.sometimes("found_issue", true)
+        } else {
+            let num = t.pick(9999)
+            let branch = "${left}${num}${right}"
+            if extract_issue_key(branch) != "" {
+                return verify.Check.fail("none", .Custom("false_pos"), "unexpected key in ${branch}")
+            }
+            let _ = rt.sometimes("no_issue", true)
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}
+
+priv fn pick_upper(mut t: std.Tape, min_len: u64, max_len: u64) -> str {
+    let len = min_len + t.pick(max_len - min_len + 1)
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        b.push_byte((65 + t.pick(26)).to_u8())
+    }
+    b.to_str() ?? "A"
+}
+
+priv fn pick_lower_segment(mut t: std.Tape, max_len: u64) -> str {
+    let alphabet: [u8; 29] = [
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+        '-', '/', '_',
+    ]
+    let len = t.pick(max_len + 1)
+    let b = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        b.push_byte(alphabet[t.pick(29)])
+    }
+    b.to_str() ?? ""
+}

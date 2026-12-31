@@ -1,0 +1,8 @@
+namespace llm
+
+pub service GitHub {
+    fn has_gh_cli() -> bool
+    fn pr_exists() -> bool
+    fn pr_edit(title: str, body: str) fails { Error }
+    fn pr_create(title: str, body: str) -> str fails { Error }
+}
