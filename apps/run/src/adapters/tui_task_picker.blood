@@ -1,0 +1,45 @@
+namespace run
+
+pub layer TaskPicker.Live: TaskPicker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick_task(tasks: [Task]) -> Option<Task> fails { Error } {
+        let items = build_picker_items(tasks)
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Run", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(tasks[idx].clone()),
+            .None => .None,
+        }
+    }
+}
+
+priv fn build_picker_items(tasks: [Task]) -> Vec<picker.Item> {
+    [
+        picker.Item {
+            label: task.label.clone(),
+            detail: task.detail.clone(),
+            icon: runner_icon(task.kind),
+        }
+        for task in tasks
+    ]
+}
+
+priv fn runner_icon(kind: RunnerKind) -> str {
+    match kind {
+        .Node => "",
+        .Dotnet => "",
+        .Make => "",
+        .Just => "",
+        .Blood => "",
+        .Elixir => "",
+        .Nix => "",
+    }
+}

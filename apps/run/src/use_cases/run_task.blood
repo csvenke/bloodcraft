@@ -1,0 +1,29 @@
+namespace run
+
+/// Discovers runnable scripts under `root` and lists, prints, or executes the chosen task.
+pub fn execute_task_workflow(root: str, action: Action) -> Outcome needs {
+    TaskDiscovery,
+    TaskPicker,
+    TaskRunner,
+} fails { Error } {
+    let tasks = TaskDiscovery.discover_tasks(root)?
+    if tasks.is_empty() {
+        fail .NoTasks
+    }
+
+    match action {
+        .List => .Listed(tasks),
+        .PrintCommand => {
+            let .Some(selected) = TaskPicker.pick_task(tasks.view_of())? else {
+                fail .Cancelled
+            }
+            .Printed(selected)
+        },
+        .Execute => {
+            let .Some(selected) = TaskPicker.pick_task(tasks.view_of())? else {
+                fail .Cancelled
+            }
+            .Executed { exit_code: TaskRunner.run_task(selected)? }
+        },
+    }
+}

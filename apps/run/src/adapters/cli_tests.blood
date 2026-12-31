@@ -1,0 +1,104 @@
+namespace run
+
+test "parse_cli_command parses flags and optional directory" {
+    assert parse_cli_command(["-v"])? == .PrintVersion
+    assert parse_cli_command(["--version"])? == .PrintVersion
+    assert parse_cli_command(["-p", "/work/app"])? == .RunTasks {
+        root: "/work/app",
+        action: .PrintCommand,
+    }
+    assert parse_cli_command(["--list"])? == .RunTasks {
+        root: ".",
+        action: .List,
+    }
+    assert parse_cli_command([])? == .RunTasks {
+        root: ".",
+        action: .Execute,
+    }
+    assert parse_cli_command(["-l", "-p"])? == .RunTasks {
+        root: ".",
+        action: .List,
+    }
+}
+
+test "format_error produces expected messages" {
+    assert format_error(.NoTasks) == "no runnable scripts found"
+    assert format_error(.Cancelled) == "no command selected"
+    assert format_error(.Io { detail: "missing" }) == "missing"
+    assert format_error(.ExecFailed { command: "npm run dev", detail: "not found" }) == "npm run dev: not found"
+}
+
+test "run_cli prints version, lists commands, and prefixes cd for non-default cwd" {
+    let remote: Vec<Task> = [
+        Task {
+            kind: .Node,
+            label: "npm run dev",
+            program: "npm",
+            args: ["run", "dev"],
+            cwd: "/work/app",
+        },
+    ]
+
+    provide {
+        std.sys.Stdio.Capture,
+        TaskDiscovery.Fixed(move remote),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(0u8),
+    } {
+        assert run_cli(["-v"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        assert run_cli(["-p", "/work/app"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "cd /work/app && npm run dev\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        assert run_cli(["-l", "/work/app"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "cd /work/app && npm run dev\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "run_cli forwards child exit code and reports errors to stderr" {
+    let tasks: Vec<Task> = [
+        Task {
+            kind: .Node,
+            label: "npm test",
+            program: "npm",
+            args: ["test"],
+            cwd: ".",
+        },
+    ]
+
+    provide {
+        std.sys.Stdio.Capture,
+        TaskDiscovery.Fixed(tasks.clone()),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(7u8),
+    } {
+        assert run_cli([], "9.9.9") == 7u8
+    }
+
+    provide {
+        std.sys.Stdio.Capture,
+        TaskDiscovery.Fixed([]),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(0u8),
+    } {
+        assert run_cli(["-p"], "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no runnable scripts found")
+    }
+
+    provide {
+        std.sys.Stdio.Capture,
+        TaskDiscovery.Fixed(move tasks),
+        TaskPicker.Cancel,
+        TaskRunner.Fake(0u8),
+    } {
+        assert run_cli(["-p"], "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no command selected")
+    }
+}

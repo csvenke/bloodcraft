@@ -1,0 +1,32 @@
+namespace run
+
+test "exit_to_code maps exit codes, signals, and unknown status" {
+    assert exit_to_code(.Code { code: 0u8 }) == 0u8
+    assert exit_to_code(.Code { code: 42u8 }) == 42u8
+    assert exit_to_code(.Signal { number: 15u8 }) == 143u8
+    assert exit_to_code(.Unknown) == 1u8
+}
+
+test "to_sys_command preserves program, args, and non-default cwd" {
+    let local_cmd = to_sys_command(Task {
+        kind: .Node,
+        label: "npm run dev",
+        program: "npm",
+        args: ["run", "dev"],
+        cwd: ".",
+    })
+    assert local_cmd.program == "npm"
+    assert local_cmd.args == ["run", "dev"]
+    assert local_cmd.cwd.is_empty()
+
+    let remote_cmd = to_sys_command(Task {
+        kind: .Make,
+        label: "make build",
+        program: "make",
+        args: ["build"],
+        cwd: "/work/proj",
+    })
+    assert remote_cmd.program == "make"
+    assert remote_cmd.args == ["build"]
+    assert remote_cmd.cwd == "/work/proj"
+}

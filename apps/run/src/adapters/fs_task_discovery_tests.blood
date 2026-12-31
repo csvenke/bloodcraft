@@ -1,6 +1,6 @@
 namespace run
 
-test "discover_tasks aggregates tasks from all available runners" {
+test "discover_all_runners aggregates tasks from all available runners" {
     provide { std.sys.MemFs, AllTools } {
         std.sys.Fs.make_dir_all("/workspace/Api")?
         write_file("/workspace/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")?
@@ -8,7 +8,7 @@ test "discover_tasks aggregates tasks from all available runners" {
         write_file("/workspace/Makefile", "lint:\n\techo lint\n")?
         write_file("/workspace/justfile", "fmt:\n    echo fmt\n")?
 
-        let tasks = discover_tasks("/workspace")
+        let tasks = discover_all_runners("/workspace")
         assert tasks.len() == 5
         assert tasks[0].command_line() == "npm run dev"
         assert tasks[1].command_line() == "dotnet run --project Api"
@@ -18,19 +18,19 @@ test "discover_tasks aggregates tasks from all available runners" {
     }
 }
 
-test "Discovery.Live fails with Io on missing directory or file path and follows dir symlinks" {
-    provide { std.sys.MemFs, AllTools, Discovery.Live } {
-        let missing = try Discovery.discover("/does/not/exist")
-        assert missing == .Err(.Io { detail: "directory not found: /does/not/exist" })
+test "TaskDiscovery.Live fails on missing or non-directory paths and follows directory symlinks" {
+    provide { std.sys.MemFs, AllTools, TaskDiscovery.Live } {
+        assert (try TaskDiscovery.discover_tasks("/does/not/exist"))
+            == .Err(.Io { detail: "directory not found: /does/not/exist" })
 
         std.sys.Fs.make_dir_all("/workspace")?
         write_file("/workspace/file.txt", "hi")?
-        let not_dir = try Discovery.discover("/workspace/file.txt")
-        assert not_dir == .Err(.Io { detail: "not a directory: /workspace/file.txt" })
+        assert (try TaskDiscovery.discover_tasks("/workspace/file.txt"))
+            == .Err(.Io { detail: "not a directory: /workspace/file.txt" })
 
         write_file("/workspace/Makefile", "lint:\n\techo lint\n")?
         std.sys.Fs.symlink("/workspace", "/workspace-link")?
-        let tasks = Discovery.discover("/workspace-link")?
+        let tasks = TaskDiscovery.discover_tasks("/workspace-link")?
         assert tasks.len() == 1
         assert tasks[0].command_line() == "make lint"
     }

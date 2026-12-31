@@ -1,0 +1,5 @@
+namespace run
+
+pub service TaskRunner {
+    fn run_task(task: Task) -> u8 fails { Error }
+}

@@ -1,0 +1,122 @@
+namespace run
+
+/// Driving CLI adapter: parses arguments, runs `execute_task_workflow`, and writes output to stdio.
+pub fn run_cli(args: [str], version: str) -> u8 needs {
+    std.sys.Stdio,
+    TaskDiscovery,
+    TaskPicker,
+    TaskRunner,
+} {
+    let command = try { parse_cli_command(args)? } catch {
+        usage => return cli.report(move usage),
+    }
+
+    match move command {
+        .PrintVersion => write_stdout_line(version),
+        .RunTasks { root, action } => run_tasks_command(root, action),
+    }
+}
+
+@derive(Eq, Show)
+priv enum CliCommand {
+    PrintVersion,
+    RunTasks { root: str, action: Action },
+}
+
+priv fn run_tasks_command(root: str, action: Action) -> u8 needs {
+    std.sys.Stdio,
+    TaskDiscovery,
+    TaskPicker,
+    TaskRunner,
+} {
+    let outcome = try { execute_task_workflow(root, action)? } catch {
+        err => return report_error(err),
+    }
+    render_outcome(move outcome)
+}
+
+priv fn render_outcome(move outcome: Outcome) -> u8 needs { std.sys.Stdio } {
+    match move outcome {
+        .Listed(tasks) => {
+            let lines = [t.shell_command() for t in tasks]
+            write_stdout_lines(lines.view_of())
+        },
+        .Printed(task) => write_stdout_line(task.shell_command()),
+        .Executed { exit_code } => exit_code,
+    }
+}
+
+priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
+    let parsed = cli.parse_spec<CliArgs>(run_cli_spec(), args)?
+    if parsed.version {
+        return .PrintVersion
+    }
+
+    let root = parsed.dir ?? "."
+    let action = action_from_flags(parsed.list, parsed.print_command)
+    .RunTasks { root, action }
+}
+
+priv fn action_from_flags(list: bool, print_command: bool) -> Action {
+    if list {
+        .List
+    } else if print_command {
+        .PrintCommand
+    } else {
+        .Execute
+    }
+}
+
+priv fn format_error(err: Error) -> str {
+    match err {
+        .Io { detail } => detail.clone(),
+        .NoTasks => "no runnable scripts found",
+        .Cancelled => "no command selected",
+        .ExecFailed { command, detail } => "${command}: ${detail}",
+    }
+}
+
+priv fn report_error(err: Error) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(format_error(err))
+    1u8
+}
+
+priv fn write_stdout_lines(lines: [str]) -> u8 needs { std.sys.Stdio } {
+    for line in lines {
+        let rc = write_stdout_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+priv fn write_stdout_line(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${line}\n")?
+        0u8
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("${err}")
+            1u8
+        },
+    }
+}
+
+@derive(cli.Command)
+priv struct CliArgs {
+    @cli.Command(short: "v", help: "print version")
+    version: bool,
+    @cli.Command(short: "p", help: "print selected command instead of running it")
+    print_command: bool,
+    @cli.Command(short: "l", help: "list all discovered commands")
+    list: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "directory to search for runnable scripts")
+    dir: Option<str>,
+}
+
+priv fn run_cli_spec() -> cli.Spec {
+    let spec = cli.root("run", "Auto-discover and run scripts across any project stack")
+    cli.Command.spec<CliArgs>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["run [options] [dir]"])
+}

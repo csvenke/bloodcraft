@@ -1,0 +1,40 @@
+namespace run
+
+@derive(Copy, Eq, Show)
+pub enum RunnerKind {
+    Node,
+    Dotnet,
+    Make,
+    Just,
+    Blood,
+    Elixir,
+    Nix,
+}
+
+@derive(Eq, Show)
+pub struct Task {
+    pub kind: RunnerKind,
+    pub label: str,
+    pub detail: str = "",
+    pub program: str,
+    pub args: Vec<str>,
+    pub cwd: str = "",
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    List,
+    PrintCommand,
+    Execute,
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Listed(Vec<Task>),
+    Printed(Task),
+    Executed { exit_code: u8 },
+}
+
+pub fn Task.has_custom_cwd(t: Task) -> bool {
+    !t.cwd.is_empty() && t.cwd != "."
+}

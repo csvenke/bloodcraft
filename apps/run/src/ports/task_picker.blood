@@ -1,0 +1,5 @@
+namespace run
+
+pub service TaskPicker {
+    fn pick_task(tasks: [Task]) -> Option<Task> fails { Error }
+}
