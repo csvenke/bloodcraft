@@ -1,5 +1,6 @@
 namespace run
 
+/// Adapter-internal seam for checking whether a runner executable exists on `PATH`.
 pub service ToolCheck {
     fn has_tool(name: str) -> bool
 }

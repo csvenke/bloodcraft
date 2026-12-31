@@ -1,0 +1,52 @@
+namespace run
+
+pub layer TaskDiscovery.Live: TaskDiscovery needs { std.sys.Fs, ToolCheck } {
+    fn discover_tasks(root: str) -> Vec<Task> fails { Error } {
+        ensure_directory_exists(root)?
+        discover_all_runners(root)
+    }
+}
+
+priv fn discover_all_runners(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
+    let tasks: Vec<Task> = []
+    std.Vec.append_move(mut tasks, discover_node(root))
+    std.Vec.append_move(mut tasks, discover_dotnet(root))
+    std.Vec.append_move(mut tasks, discover_make(root))
+    std.Vec.append_move(mut tasks, discover_just(root))
+    std.Vec.append_move(mut tasks, discover_blood(root))
+    std.Vec.append_move(mut tasks, discover_elixir(root))
+    std.Vec.append_move(mut tasks, discover_nix(root))
+    tasks
+}
+
+priv fn ensure_directory_exists(root: str) needs { std.sys.Fs } fails { Error } {
+    let st = stat_root(root)?
+    let is_dir = if st.kind is .Dir {
+        true
+    } else if st.kind is .Symlink {
+        let resolved_st = stat_symlink_target(root)?
+        resolved_st.kind is .Dir
+    } else {
+        false
+    }
+    if !is_dir {
+        fail .Io { detail: "not a directory: ${root}" }
+    }
+}
+
+priv fn stat_root(root: str) -> std.sys.Stat needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.stat(root)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .Io { detail: "directory not found: ${root}" },
+        std.sys.IoError { kind, path } => fail .Io { detail: "${kind}: ${path}" },
+    }
+}
+
+priv fn stat_symlink_target(root: str) -> std.sys.Stat needs { std.sys.Fs } fails { Error } {
+    try {
+        let target = std.sys.Fs.resolve(root)?
+        std.sys.Fs.stat(target)?
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .Io { detail: "directory not found: ${root}" },
+        std.sys.IoError { kind, path } => fail .Io { detail: "${kind}: ${path}" },
+    }
+}

@@ -1,0 +1,85 @@
+namespace run
+
+priv fn discover_node(root: str) -> Vec<Task> needs { std.sys.Fs, ToolCheck } {
+    let pkg_path = std.path.join(root, "package.json")
+    let content = try { std.sys.Fs.read_text(pkg_path)? } catch {
+        std.sys.IoError { .. } => return [],
+        std.Malformed { .. } => return [],
+    }
+
+    let .Some(manager) = detect_node_manager(root) else {
+        return []
+    }
+
+    let scripts = parse_package_scripts(content)
+    let tasks: Vec<Task> = Vec.with_capacity(scripts.len())
+    for (name, body) in scripts {
+        tasks.push(Task {
+            kind: .Node,
+            label: "${manager} run ${name}",
+            detail: body.clone(),
+            program: manager.clone(),
+            args: ["run", name.clone()],
+            cwd: root.clone(),
+        })
+    }
+    tasks
+}
+
+priv fn detect_node_manager(root: str) -> Option<str> needs { std.sys.Fs, ToolCheck } {
+    let preferred = if file_exists(root, "bun.lock") || file_exists(root, "bun.lockb") {
+        "bun"
+    } else if file_exists(root, "pnpm-lock.yaml") {
+        "pnpm"
+    } else if file_exists(root, "yarn.lock") {
+        "yarn"
+    } else {
+        "npm"
+    }
+
+    if ToolCheck.has_tool(preferred) {
+        return .Some(preferred)
+    }
+    if preferred != "npm" && ToolCheck.has_tool("npm") {
+        return .Some("npm")
+    }
+    .None
+}
+
+priv fn parse_package_scripts(json_text: str) -> Vec<(str, str)> {
+    try { parse_scripts_inner(json_text)? } catch {
+        std.json.Bad { .. } => [],
+    }
+}
+
+priv fn parse_scripts_inner(json_text: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(json_text)
+    if !(root.kind()? is .Object) {
+        return []
+    }
+
+    let .Some(scripts) = root.get_field("scripts")? else {
+        return []
+    }
+    if !(scripts.kind()? is .Object) {
+        return []
+    }
+
+    let out: Vec<(str, str)> = []
+    while scripts.next_field()? is .Some(field) {
+        let name = field.key_str()?
+        if field.value.kind()? is .Str {
+            let body = field.value.as_str()?
+            if !name.is_empty() {
+                out.push((name, body))
+            }
+        }
+    }
+    out
+}
+
+priv fn file_exists(root: str, name: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(std.path.join(root, name))? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

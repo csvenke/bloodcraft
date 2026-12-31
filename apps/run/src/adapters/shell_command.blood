@@ -1,0 +1,56 @@
+namespace run
+
+pub fn Task.shell_command(t: Task) -> str {
+    let cmd = t.command_line()
+    if !t.has_custom_cwd() {
+        return cmd
+    }
+    "cd ${shell_quote(t.cwd)} && ${cmd}"
+}
+
+pub fn Task.command_line(t: Task) -> str {
+    let parts: Vec<str> = Vec.with_capacity(t.args.len() + 1)
+    parts.push(shell_quote(t.program))
+    for arg in t.args {
+        parts.push(shell_quote(arg))
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn shell_quote(arg: str) -> str {
+    if arg.is_empty() {
+        return "''"
+    }
+
+    let bytes: [u8] = arg
+    let needs_quote = for b in bytes {
+        if !is_safe_unquoted_byte(b) {
+            break true
+        }
+    } else {
+        false
+    }
+    if !needs_quote {
+        return arg.clone()
+    }
+
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 2)
+    out.push_byte('\'')
+    for b in bytes {
+        if b == '\'' {
+            out.push_str("'\\''")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte('\'')
+    out.to_str() ?? ""
+}
+
+priv fn is_safe_unquoted_byte(b: u8) -> bool {
+    let is_lower = b >= 'a' && b <= 'z'
+    let is_upper = b >= 'A' && b <= 'Z'
+    let is_digit = b >= '0' && b <= '9'
+    let is_punct = b == '_' || b == '.' || b == '/' || b == ':' || b == '@' || b == '%' || b == '+' || b == '=' || b == ',' || b == '-'
+    is_lower || is_upper || is_digit || is_punct
+}

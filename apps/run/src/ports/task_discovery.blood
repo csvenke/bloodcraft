@@ -1,0 +1,5 @@
+namespace run
+
+pub service TaskDiscovery {
+    fn discover_tasks(root: str) -> Vec<Task> fails { Error }
+}

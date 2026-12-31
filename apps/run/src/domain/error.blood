@@ -1,0 +1,9 @@
+namespace run
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+    NoTasks,
+    Cancelled,
+    ExecFailed { command: str, detail: str },
+}

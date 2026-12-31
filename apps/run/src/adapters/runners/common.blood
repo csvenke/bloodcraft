@@ -1,0 +1,21 @@
+namespace run
+
+priv fn read_first_existing(root: str, names: [str]) -> Option<str> needs { std.sys.Fs } {
+    for name in names {
+        let path = std.path.join(root, name)
+        let res = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        return .Some(res)
+    }
+    .None
+}
+
+priv fn strip_cr(line: str) -> str {
+    if line.ends_with("\r") {
+        line[0..(line.len() - 1)].clone()
+    } else {
+        line.clone()
+    }
+}
