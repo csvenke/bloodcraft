@@ -1,0 +1,121 @@
+namespace ops
+
+priv const NS_PER_SEC: u64 = 1000000000u64
+priv const DRAIN_TIMEOUT_NS: u64 = 20000000u64
+priv const MAX_RUNNER_TIMEOUT_SEC: u64 = 86400u64
+
+@derive(Eq, Show)
+pub struct GateExecResult {
+    pub exit_code: Option<u8>,
+    pub signal: Option<u8>,
+    pub timed_out: bool,
+    pub elapsed_ms: u64,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+pub service GateRunner {
+    fn run_gate(worktree: str, command: str, timeout_sec: u64) -> GateExecResult fails { Error }
+}
+
+priv fn drain_stream_lossy(bytes: std.bytes.Bytes) -> str {
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+pub layer GateRunner.Live: GateRunner needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn run_gate(worktree: str, command: str, timeout_sec: u64) -> GateExecResult fails { Error } {
+        let cmd = std.sys.shell_command(command)
+        if !worktree.is_empty() && worktree != "." {
+            std.sys.in_dir(mut cmd, worktree)
+        }
+        let opts = std.sys.SpawnOptions {
+            stdin: .Null,
+            stdout: .Capture,
+            stderr: .Capture,
+            own_group: true,
+            reset_sigpipe: true,
+            detached: false,
+        }
+
+        let timer = std.time.Timer.start()
+        let child = try { std.sys.spawn_io(cmd, opts)? } catch {
+            e => fail .CommandFailed {
+                command: command.clone(),
+                detail: "failed to spawn gate: ${e}",
+            },
+        }
+
+        let clamped_sec = if timeout_sec == 0u64 {
+            1u64
+        } else if timeout_sec > MAX_RUNNER_TIMEOUT_SEC {
+            MAX_RUNNER_TIMEOUT_SEC
+        } else {
+            timeout_sec
+        }
+        let timeout_ns = clamped_sec * NS_PER_SEC
+        let wait_res = try { child.wait_within(timeout_ns)? } catch {
+            e => {
+                child.abort()
+                fail .CommandFailed {
+                    command: command.clone(),
+                    detail: "gate wait failed: ${e}",
+                }
+            },
+        }
+
+        if wait_res is .Some(_) {
+            let output = try { child.close()? } catch {
+                e => fail .CommandFailed {
+                    command: command.clone(),
+                    detail: "failed to collect gate output: ${e}",
+                },
+            }
+            let elapsed_ms = timer.elapsed_ms()
+            let (exit_code, signal): (Option<u8>, Option<u8>) = match output.status {
+                .Code { code } => (.Some(code), .None),
+                .Signal { number } => (.None, .Some(number)),
+                .Unknown => (.None, .None),
+            }
+            return GateExecResult {
+                exit_code,
+                signal,
+                timed_out: false,
+                elapsed_ms,
+                stdout: output.stdout,
+                stderr: output.stderr,
+            }
+        }
+
+        // Timed out: drain any buffered partial output with bounded timeouts so a quiet
+        // hung process never stalls the runner, then kill the entire process group.
+        let out_buf = std.bytes.Bytes.new()
+        let err_buf = std.bytes.Bytes.new()
+        for _ in 0..8 {
+            let n_out = try { child.read_stdout_within(mut out_buf, DRAIN_TIMEOUT_NS)? } catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+            if n_out == 0u64 {
+                break
+            }
+        }
+        for _ in 0..8 {
+            let n_err = try { child.read_stderr_within(mut err_buf, DRAIN_TIMEOUT_NS)? } catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+            if n_err == 0u64 {
+                break
+            }
+        }
+        child.abort()
+        let elapsed_ms = timer.elapsed_ms()
+
+        GateExecResult {
+            exit_code: .None,
+            signal: .Some(9u8),
+            timed_out: true,
+            elapsed_ms,
+            stdout: drain_stream_lossy(out_buf),
+            stderr: drain_stream_lossy(err_buf),
+        }
+    }
+}

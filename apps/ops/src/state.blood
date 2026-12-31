@@ -1,0 +1,490 @@
+namespace ops
+
+priv const MAX_SLUG_LEN: u64 = 64u64
+priv const MAX_GATE_TIMEOUT_SEC: u64 = 86400u64
+
+pub fn is_valid_slug_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+pub fn is_valid_gate_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+}
+
+pub fn validate_slug(slug: str) fails { Error } {
+    if slug.is_empty() {
+        fail .InvalidSpec { detail: "slug must not be empty" }
+    }
+    if slug.len() > MAX_SLUG_LEN {
+        fail .InvalidSpec { detail: "slug exceeds ${MAX_SLUG_LEN} characters" }
+    }
+    if slug.byte(0) == '-' || slug.byte(slug.len() - 1) == '-' {
+        fail .InvalidSpec { detail: "slug must not start or end with '-'" }
+    }
+    if slug.contains("--") {
+        fail .InvalidSpec { detail: "slug must not contain consecutive hyphens" }
+    }
+    for i in 0..slug.len() {
+        if !is_valid_slug_byte(slug.byte(i)) {
+            fail .InvalidSpec {
+                detail: "slug must use lowercase ASCII letters, digits, and hyphens: ${slug}",
+            }
+        }
+    }
+}
+
+pub fn validate_gate_name(name: str) fails { Error } {
+    if name.is_empty() || name.len() > 64u64 {
+        fail .InvalidSpec { detail: "gate name must be 1..=64 characters" }
+    }
+    if name.byte(0) == '-' {
+        fail .InvalidSpec { detail: "gate name must not start with '-': ${name}" }
+    }
+    for i in 0..name.len() {
+        if !is_valid_gate_name_byte(name.byte(i)) {
+            fail .InvalidSpec {
+                detail: "gate name must use ASCII letters, digits, '-' or '_': ${name}",
+            }
+        }
+    }
+}
+
+pub fn validate_init_spec(spec: InitSpec) fails { Error } {
+    validate_slug(spec.slug)?
+    if spec.objective.trim().is_empty() {
+        fail .InvalidSpec { detail: "objective must not be empty" }
+    }
+    if spec.tasks.is_empty() {
+        fail .InvalidSpec { detail: "spec must define at least one task" }
+    }
+
+    for i in 0..spec.tasks.len() {
+        let task = spec.tasks[i]
+        let expected_id = i + 1u64
+        if task.id != expected_id {
+            fail .InvalidSpec {
+                detail: "tasks must be numbered sequentially starting at 1 (expected ${expected_id}, got ${task.id})",
+            }
+        }
+        if task.title.trim().is_empty() {
+            fail .InvalidSpec { detail: "task ${task.id} title must not be empty" }
+        }
+        if task.criteria.is_empty() {
+            fail .InvalidSpec {
+                detail: "task ${task.id} must define at least one acceptance criterion",
+            }
+        }
+        for c in task.criteria {
+            if c.trim().is_empty() {
+                fail .InvalidSpec {
+                    detail: "task ${task.id} contains an empty acceptance criterion",
+                }
+            }
+        }
+    }
+
+    let seen_gates: Set<str> = Set.new()
+    for gate in spec.gates {
+        validate_gate_name(gate.name)?
+        if !seen_gates.insert(gate.name.clone()) {
+            fail .InvalidSpec { detail: "duplicate gate name: ${gate.name}" }
+        }
+        if gate.command.trim().is_empty() {
+            fail .InvalidSpec { detail: "gate '${gate.name}' command must not be empty" }
+        }
+        if gate.timeout_sec == 0u64 || gate.timeout_sec > MAX_GATE_TIMEOUT_SEC {
+            fail .InvalidSpec {
+                detail: "gate '${gate.name}' timeout_sec must be in 1..=${MAX_GATE_TIMEOUT_SEC}",
+            }
+        }
+    }
+}
+
+pub struct NewMissionParams {
+    pub id: str,
+    pub repo: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub branch: str,
+    pub base_commit: str,
+    pub session_id: Option<str>,
+    pub now: str,
+}
+
+pub fn new_mission_state(spec: InitSpec, params: NewMissionParams) -> MissionState {
+    let tasks: Vec<TaskState> = [
+        TaskState {
+            id: t.id,
+            title: t.title.clone(),
+            criteria: t.criteria.clone(),
+            files: t.files.clone(),
+            risk: t.risk,
+            status: .Pending,
+            reworks_used: 0u64,
+            max_reworks: DEFAULT_MAX_REWORKS,
+            notes: [],
+            findings: [],
+            last_gate_run: [],
+        }
+        for t in spec.tasks
+    ]
+
+    MissionState {
+        schema_version: STATE_SCHEMA_VERSION,
+        id: params.id.clone(),
+        slug: spec.slug.clone(),
+        objective: spec.objective.clone(),
+        repo: params.repo.clone(),
+        worktree: params.worktree.clone(),
+        worktree_managed: params.worktree_managed,
+        branch: params.branch.clone(),
+        base_commit: params.base_commit.clone(),
+        session_id: params.session_id.clone(),
+        status: .Running,
+        created_at: params.now.clone(),
+        updated_at: params.now.clone(),
+        closed_at: .None,
+        abort_reason: .None,
+        abort_snapshot: .None,
+        gates: spec.gates.clone(),
+        baseline: [],
+        tasks,
+        final_review: FinalReviewState {},
+        tree_snapshots: Map.new(),
+    }
+}
+
+pub fn ensure_running(state: MissionState) fails { Error } {
+    if !(state.status is .Running) {
+        fail .MissionNotRunning {
+            id: state.id.clone(),
+            status: mission_status_label(state.status),
+        }
+    }
+}
+
+priv fn baseline_failed(gate_name: str, baseline: [GateRun]) -> bool {
+    for run in baseline {
+        if run.gate == gate_name {
+            return match run.status {
+                .NewFailure | .PreExistingFailure => true,
+                .Passed | .TimedOut => false,
+            }
+        }
+    }
+    false
+}
+
+/// Classifies a gate run against the recorded baseline.
+/// Timeouts are always `.TimedOut` (inconclusive — never a failure).
+/// A non-zero exit that also failed in baseline is `.PreExistingFailure`.
+pub fn classify_gate_result(
+    gate_name: str,
+    exit_code: Option<u8>,
+    timed_out: bool,
+    baseline: [GateRun],
+) -> GateStatus {
+    if timed_out {
+        return .TimedOut
+    }
+    if exit_code is .Some(0u8) {
+        return .Passed
+    }
+    if baseline_failed(gate_name, baseline) {
+        return .PreExistingFailure
+    }
+    .NewFailure
+}
+
+/// Classifies a baseline gate run (no prior baseline exists).
+pub fn classify_baseline_result(exit_code: Option<u8>, timed_out: bool) -> GateStatus {
+    if timed_out {
+        return .TimedOut
+    }
+    if exit_code is .Some(0u8) {
+        return .Passed
+    }
+    .PreExistingFailure
+}
+
+pub fn find_task_index(state: MissionState, task_id: u64) -> u64 fails { Error } {
+    for i in 0..state.tasks.len() {
+        if state.tasks[i].id == task_id {
+            return i
+        }
+    }
+    fail .TaskNotFound { task_id }
+}
+
+pub fn record_baseline(mut state: MissionState, move runs: Vec<GateRun>, now: str) fails { Error } {
+    ensure_running(state)?
+    if !state.baseline.is_empty() {
+        fail .InvalidArgument {
+            detail: "baseline gates have already been recorded for mission ${state.id}",
+        }
+    }
+    for t in state.tasks {
+        if !(t.status is .Pending) {
+            fail .InvalidArgument {
+                detail: "cannot record baseline after tasks have already been verified or parked",
+            }
+        }
+    }
+    state.baseline = move runs
+    state.updated_at = now.clone()
+}
+
+pub fn record_task_gates(
+    mut state: MissionState,
+    task_id: u64,
+    move runs: Vec<GateRun>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    let idx = find_task_index(state, task_id)?
+    state.tasks[idx].last_gate_run = move runs
+    state.updated_at = now.clone()
+}
+
+pub fn record_final_gates(
+    mut state: MissionState,
+    move runs: Vec<GateRun>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    state.final_review.last_gate_run = move runs
+    state.updated_at = now.clone()
+}
+
+priv fn append_note_and_findings(
+    mut task: TaskState,
+    note: Option<str>,
+    move findings: Vec<str>,
+) {
+    if note is .Some(n) {
+        let trimmed = n.trim()
+        if !trimmed.is_empty() {
+            task.notes.push(trimmed)
+        }
+    }
+    for f in move findings {
+        let trimmed = f.trim()
+        if !trimmed.is_empty() {
+            task.findings.push(trimmed)
+        }
+    }
+}
+
+pub fn apply_task_verify(
+    mut state: MissionState,
+    task_id: u64,
+    note: Option<str>,
+    move findings: Vec<str>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    let idx = find_task_index(state, task_id)?
+    state.tasks[idx].status = .Verified
+    append_note_and_findings(mut state.tasks[idx], note, move findings)
+    state.updated_at = now.clone()
+}
+
+pub fn apply_task_park(
+    mut state: MissionState,
+    task_id: u64,
+    note: Option<str>,
+    move findings: Vec<str>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    let idx = find_task_index(state, task_id)?
+    state.tasks[idx].status = .Parked
+    append_note_and_findings(mut state.tasks[idx], note, move findings)
+    state.updated_at = now.clone()
+}
+
+pub fn apply_task_rework(
+    mut state: MissionState,
+    task_id: u64,
+    note: Option<str>,
+    move findings: Vec<str>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    let idx = find_task_index(state, task_id)?
+    if state.tasks[idx].reworks_used >= state.tasks[idx].max_reworks {
+        fail .ReworkBudgetExhausted {
+            target: "task ${task_id}",
+            max_reworks: state.tasks[idx].max_reworks,
+            hint: "park this task with `ops task ${task_id} park --note \"<reason>\"`",
+        }
+    }
+    state.tasks[idx].reworks_used += 1u64
+    state.tasks[idx].status = .Pending
+    state.tasks[idx].last_gate_run = []
+    append_note_and_findings(mut state.tasks[idx], note, move findings)
+    state.updated_at = now.clone()
+}
+
+pub fn apply_final_rework(
+    mut state: MissionState,
+    move findings: Vec<str>,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    if state.final_review.reworks_used >= state.final_review.max_reworks {
+        fail .ReworkBudgetExhausted {
+            target: "final review",
+            max_reworks: state.final_review.max_reworks,
+            hint: "close the mission as stopped with `ops close --status stopped`",
+        }
+    }
+    state.final_review.reworks_used += 1u64
+    state.final_review.last_gate_run = []
+    for f in move findings {
+        let trimmed = f.trim()
+        if !trimmed.is_empty() {
+            state.final_review.settled_findings.push(trimmed)
+        }
+    }
+    state.updated_at = now.clone()
+}
+
+pub fn apply_abort(
+    mut state: MissionState,
+    reason: Option<str>,
+    move snapshot: AbortSnapshot,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    state.status = .Canceled
+    state.abort_reason = reason.clone()
+    state.abort_snapshot = .Some(move snapshot)
+    state.closed_at = .Some(now.clone())
+    state.updated_at = now.clone()
+}
+
+pub fn has_blocking_gate_runs(runs: [GateRun]) -> Option<str> {
+    let failing: Vec<str> = []
+    for run in runs {
+        match run.status {
+            .NewFailure => failing.push("${run.gate} (new_failure)"),
+            .TimedOut => failing.push("${run.gate} (timed_out)"),
+            .Passed | .PreExistingFailure => (),
+        }
+    }
+    if failing.is_empty() {
+        return .None
+    }
+    .Some(std.text.join(failing, ", "))
+}
+
+pub fn apply_close(
+    mut state: MissionState,
+    target_status: MissionStatus,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    match target_status {
+        .Completed => {
+            let pending: Vec<str> = []
+            for t in state.tasks {
+                if t.status is .Pending {
+                    pending.push("#${t.id}")
+                }
+            }
+            if !pending.is_empty() {
+                let list = std.text.join(pending, ", ")
+                fail .FinalGatesNotPassing {
+                    detail: "tasks still pending: ${list} (verify or park all tasks, or close with --status stopped)",
+                }
+            }
+            if !state.gates.is_empty() {
+                if state.final_review.last_gate_run.is_empty() {
+                    fail .FinalGatesNotPassing {
+                        detail: "final gates have not been run yet (run `ops gate final` first)",
+                    }
+                }
+                let missing: Vec<str> = []
+                for g in state.gates {
+                    let found = false
+                    for run in state.final_review.last_gate_run {
+                        if run.gate == g.name {
+                            found = true
+                        }
+                    }
+                    if !found {
+                        missing.push(g.name.clone())
+                    }
+                }
+                if !missing.is_empty() {
+                    let list = std.text.join(missing, ", ")
+                    fail .FinalGatesNotPassing {
+                        detail: "missing final gate results for: ${list}",
+                    }
+                }
+                if has_blocking_gate_runs(state.final_review.last_gate_run.view_of()) is .Some(bad) {
+                    fail .FinalGatesNotPassing {
+                        detail: "final gates not passing: ${bad}",
+                    }
+                }
+            }
+        },
+        .Stopped => (),
+        .Running | .Canceled => fail .InvalidArgument {
+            detail: "close --status must be 'completed' or 'stopped'",
+        },
+    }
+
+    state.status = target_status
+    state.closed_at = .Some(now.clone())
+    state.updated_at = now.clone()
+}
+
+pub fn check_git_guardrails(
+    state: MissionState,
+    current_head: str,
+    current_branch: str,
+) fails { Error } {
+    if current_head != state.base_commit {
+        fail .GitGuardrailViolated {
+            detail: "HEAD changed from ${state.base_commit} to ${current_head} (missions must not commit, rebase, or reset)",
+        }
+    }
+    if current_branch != state.branch {
+        let expected = if state.branch.is_empty() { "(detached)" } else { state.branch.clone() }
+        let actual = if current_branch.is_empty() { "(detached)" } else { current_branch.clone() }
+        fail .GitGuardrailViolated {
+            detail: "branch changed from ${expected} to ${actual}",
+        }
+    }
+}
+
+pub fn next_pending_task(state: MissionState) -> Option<u64> {
+    for t in state.tasks {
+        if t.status is .Pending {
+            return .Some(t.id)
+        }
+    }
+    .None
+}
+
+pub fn mission_phase(state: MissionState) -> str {
+    if !(state.status is .Running) {
+        return mission_status_label(state.status)
+    }
+    if !state.gates.is_empty() && state.baseline.is_empty() {
+        return "baseline"
+    }
+    if next_pending_task(state).is_some() {
+        return "executing"
+    }
+    if !state.gates.is_empty() && state.final_review.last_gate_run.is_empty() {
+        return "final_gates"
+    }
+    "final_review"
+}

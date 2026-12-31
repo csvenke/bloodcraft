@@ -1,0 +1,48 @@
+namespace ops
+
+test "cli.parse_spec parses all ops subcommands and flags" {
+    let ver = cli.parse_spec<Cli>(ops_spec(), ["-v"])?
+    assert ver == .Default { version: true }
+
+    let skill = cli.parse_spec<Cli>(ops_spec(), ["skill"])?
+    assert skill == .Skill
+
+    let setup = cli.parse_spec<Cli>(ops_spec(), ["setup", "--local", "--dry-run", "--force", "--json"])?
+    assert setup == .Setup { local: true, dir: .None, dry_run: true, force: true, json: true }
+
+    let init = cli.parse_spec<Cli>(
+        ops_spec(),
+        ["init", "--spec", "-", "--type", "fix", "--move", "--json"],
+    )?
+    assert init is .Init { spec: "-", branch_type: .Some("fix"), move_changes: true, json: true, .. }
+
+    let gate = cli.parse_spec<Cli>(
+        ops_spec(),
+        ["gate", "run", "--task", "2", "--intent-to-add", "--timeout", "180", "--json"],
+    )?
+    assert gate is .Gate { mode: "run", task: .Some(2u64), intent_to_add: true, timeout: .Some(180u64), json: true, .. }
+
+    let task = cli.parse_spec<Cli>(
+        ops_spec(),
+        ["task", "1", "rework", "--note", "fix", "--finding", "f1", "--finding", "f2"],
+    )?
+    assert task is .Task { target: "1", action: "rework", note: .Some("fix"), .. }
+    if task is .Task { findings, .. } {
+        assert findings == ["f1", "f2"]
+    }
+
+    let brief = cli.parse_spec<Cli>(ops_spec(), ["brief", "final", "--reviewer", "--no-memory"])?
+    assert brief is .Brief { target: "final", reviewer: true, no_memory: true, .. }
+
+    let learn = cli.parse_spec<Cli>(
+        ops_spec(),
+        ["learn", "--kind", "gotcha", "--summary", "s", "--path", "nix/", "--tag", "flake", "--global"],
+    )?
+    assert learn is .Learn { kind: "gotcha", summary: "s", global: true, .. }
+
+    let recall = cli.parse_spec<Cli>(ops_spec(), ["recall", "--repo", "--query", "nix", "--limit", "5", "--json"])?
+    assert recall is .Recall { repo: true, query: .Some("nix"), limit: 5u64, json: true, .. }
+
+    let mem = cli.parse_spec<Cli>(ops_spec(), ["memory", "forget", "mem-123", "--json"])?
+    assert mem is .Memory { action: "forget", id: .Some("mem-123"), json: true, .. }
+}

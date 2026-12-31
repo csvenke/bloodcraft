@@ -1,0 +1,80 @@
+namespace ops
+
+priv const ICON_RUNNING: str = "●"
+priv const ICON_COMPLETED: str = "✓"
+priv const ICON_STOPPED: str = "■"
+priv const ICON_CANCELED: str = "✕"
+priv const ICON_LOG: str = "≡"
+
+pub fn mission_icon(status: MissionStatus) -> str {
+    match status {
+        .Running => ICON_RUNNING,
+        .Completed => ICON_COMPLETED,
+        .Stopped => ICON_STOPPED,
+        .Canceled => ICON_CANCELED,
+    }
+}
+
+pub fn mission_picker_detail(state: MissionState) -> str {
+    let status = mission_status_label(state.status)
+    let verified = 0u64
+    for t in state.tasks {
+        if t.status is .Verified {
+            verified += 1u64
+        }
+    }
+    "${status} · ${verified}/${state.tasks.len()} verified · ${state.branch}"
+}
+
+pub service Picker {
+    fn pick_mission(missions: [StoredMission]) -> Option<StoredMission> fails { Error }
+    fn pick_log(logs: [str]) -> Option<str> fails { Error }
+}
+
+pub layer Picker.Live: Picker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick_mission(missions: [StoredMission]) -> Option<StoredMission> fails { Error } {
+        let items = [
+            picker.Item {
+                label: m.state.id.clone(),
+                detail: mission_picker_detail(m.state),
+                icon: mission_icon(m.state.status),
+            }
+            for m in missions
+        ]
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Mission", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(missions[idx].clone()),
+            .None => .None,
+        }
+    }
+
+    fn pick_log(logs: [str]) -> Option<str> fails { Error } {
+        let items = [
+            picker.Item {
+                label: name.clone(),
+                detail: "gate log",
+                icon: ICON_LOG,
+            }
+            for name in logs
+        ]
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Gate Log", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(logs[idx].clone()),
+            .None => .None,
+        }
+    }
+}

@@ -1,0 +1,75 @@
+namespace ops
+
+test "embedded skill is concise, frontmattered, and references core ops workflow" {
+    assert EMBEDDED_SKILL_MD.starts_with("---\nname: ops\n")
+    assert EMBEDDED_SKILL_MD.contains("ops status --json")
+    assert EMBEDDED_SKILL_MD.contains("ops recall --repo")
+    assert EMBEDDED_SKILL_MD.contains("ops learn")
+    assert EMBEDDED_SKILL_MD.contains("ops tree-hash")
+    assert EMBEDDED_SKILL_MD.contains("sap sw")
+    let line_count = EMBEDDED_SKILL_MD.lines().len()
+    assert line_count >= 50u64 && line_count <= 110u64
+}
+
+test "resolve_setup_target handles global, local, custom dir, and missing HOME" {
+    assert resolve_setup_target(SetupOptions {}, "/work", .Some("/home/u"))?
+        == "/home/u/.agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { local: true }, "/work/repo", .Some("/home/u"))?
+        == "/work/repo/.agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { local: true }, ".", .None)?
+        == ".agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { dir: .Some("/custom/skills") }, "/work", .None)?
+        == "/custom/skills/ops/SKILL.md"
+    assert (try resolve_setup_target(SetupOptions {}, "/work", .None)).is_err()
+    assert (try resolve_setup_target(SetupOptions { dir: .Some("   ") }, "/work", .Some("/home/u"))).is_err()
+}
+
+test "install_skill installs, respects dry-run, refuses overwrite without --force, and overwrites with --force" {
+    provide { std.sys.MemFs(), std.sys.SystemEnv } {
+        let opts = SetupOptions { dir: .Some("/skills"), dry_run: true }
+        let dry = install_skill(opts, "/work")?
+        assert dry.target_path == "/skills/ops/SKILL.md"
+        assert dry.action == "would_install"
+        assert !std.sys.Fs.exists("/skills/ops/SKILL.md")?
+
+        let first = install_skill(SetupOptions { dir: .Some("/skills") }, "/work")?
+        assert first.action == "installed"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+
+        // Existing file refused without --force.
+        let blocked: Result<SetupResult, Error> = try install_skill(
+            SetupOptions { dir: .Some("/skills") },
+            "/work",
+        )
+        assert blocked is .Err(.TargetExists { kind: "file", .. })
+
+        // Dry-run with --force reports would_overwrite.
+        let dry_force = install_skill(
+            SetupOptions { dir: .Some("/skills"), dry_run: true, force: true },
+            "/work",
+        )?
+        assert dry_force.action == "would_overwrite"
+
+        // Overwrite with --force succeeds.
+        std.sys.write_text("/skills/ops/SKILL.md", "old")?
+        let second = install_skill(
+            SetupOptions { dir: .Some("/skills"), force: true },
+            "/work",
+        )?
+        assert second.action == "overwritten"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+
+        // Directory at target path is always refused even with --force, without misleading hint.
+        std.sys.Fs.make_dir_all("/dir-target/ops/SKILL.md")?
+        let dir_err: Result<SetupResult, Error> = try install_skill(
+            SetupOptions { dir: .Some("/dir-target"), force: true },
+            "/work",
+        )
+        if dir_err is .Err(e) {
+            assert error_hint(e) == .None
+            assert !format_error(e).contains("--force")
+        } else {
+            assert false
+        }
+    }
+}

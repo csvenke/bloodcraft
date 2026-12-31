@@ -1,0 +1,168 @@
+namespace ops
+
+/// Canonical Agent Skill embedded directly in the `ops` binary so CLI flags and workflow never drift.
+pub const EMBEDDED_SKILL_MD: str = """
+---
+name: ops
+description: Run autonomous, gate-tested, adversarially reviewed coding missions using the `ops` CLI. Use when asked to start a mission, resume an active mission after compaction, or abort a running mission.
+---
+
+# ops — Autonomous Coding Missions
+
+Two modes separated by **one explicit user approval**: **Interactive Planning** → **Autonomous Execution**.
+All state, gate diffs, rework budgets, and git guardrails live in the `ops` CLI. Never invent state in chat.
+
+## Triggers
+- **Start:** "start a mission", "run an ops mission", "plan and execute..."
+- **Resume / after compaction:** run `ops status --json` first; it is the single source of truth.
+- **Abort:** "abort mission", "cancel mission" → run `ops abort --reason "<why>"`.
+
+## Phase 1 — Interactive Planning (Stop & Wait for Approval)
+1. **Recall memory:** run `ops recall --repo --json` to load proven gate commands/timeouts, path hotspots, and repo lessons. (If your harness also has a memory tool, query it for repo context.)
+2. **Recon:** inspect the codebase (prefer a read-only subagent if your harness supports one).
+3. **Shape the goal:** challenge scope creep, identify edge cases, and ask at most **5 concise questions** (skip if requirements are already clear).
+4. **Write a concrete plan:**
+   - Objective, ordered tasks (`1..N`) with **falsifiable acceptance criteria**, expected files, and `risk` (`low` | `medium` | `high`).
+   - Verification gates (`name`, `command`, `timeout_sec`) calibrated from `ops recall`.
+5. **Ask for explicit user approval** before mutating any repository files or running `ops init`.
+
+## Phase 2 — Autonomous Execution (After Approval)
+1. **Initialize mission:** pipe a JSON manifest into `ops init --spec - --json`:
+   ```json
+   {
+     "slug": "kebab-slug",
+     "objective": "One-line goal",
+     "plan_md": "# Approved Plan\\n...",
+     "tasks": [{"id": 1, "title": "...", "criteria": ["..."], "files": ["..."], "risk": "low"}],
+     "gates": [{"name": "test", "command": "...", "timeout_sec": 180}]
+   }
+   ```
+   - `slug` must be lowercase ASCII letters/digits/hyphens (max 64 chars); `tasks` numbered `1..N`; `risk` is `low` | `medium` | `high`.
+   - If `worktree_managed: true`, `ops` created a `sap` worktree. **Move your session into `worktree`** if your harness supports it; otherwise pass `--worktree <path>` to every `ops` mission command and target `worktree` paths directly.
+   - If `ops init` fails because the tree is dirty or on a non-default worktree, ask the user whether to rerun with `--in-place`, `--move`, or `--worktree <path>`.
+2. **Baseline gates:** run `ops gate baseline --json`. Pre-existing failures are recorded and will never trigger rework.
+3. **Task loop** (for each pending task `N` from `ops status --json`):
+   - Implement task `N`. Never commit, rebase, switch branches, or push; only `git add -N` is allowed (for Nix flakes, pass `--intent-to-add` to `ops gate`).
+   - Run `ops gate run --task N --json`:
+     - `timed_out` → inconclusive; never treat as failure. Rerun with a higher `--timeout`.
+     - `new_failure` → fix and rerun.
+     - `pre_existing_failure` → ignore for rework; reported in debrief.
+   - **Adversarial review:**
+     - Run `ops tree-hash --save task-N-review`.
+     - Generate packet via `ops brief N --reviewer`.
+     - Review in a **fresh-context read-only subagent** if available (escalate model tier for `high`-risk tasks if supported); otherwise review strictly against the packet without editing files.
+     - Verify `ops tree-hash --verify task-N-review` (aborts review if the tree was mutated).
+   - **Triage findings:**
+     - `🚨 Blocker` → fix and rework (`ops task N rework --finding "..."`).
+     - `⚠️ Concern` → rework if criteria violation, bug, regression, or missing error path; otherwise log for debrief.
+     - `💡 Suggestion` → log for debrief (do not rework).
+     - `❓ Question` → answer from the approved plan; if unanswerable, park (`ops task N park --note "..."`).
+   - **Rework budget:** max **1 rework** per task. If a 2nd rework is refused by `ops`, park the task and continue.
+   - Record verdict: `ops task N verify --note "..."` (or `park`).
+4. **Final gates & review:**
+   - Run `ops gate final --json`.
+   - Snapshot with `ops tree-hash --save final-review`, run adversarial review on `ops brief final --reviewer` (escalate model tier if supported), verify with `ops tree-hash --verify final-review`.
+   - Max 1 final rework (`ops task final rework --finding "..."`); if still blocked, close with `--status stopped`.
+5. **Close, Learn & Debrief:**
+   - Run `ops close --status completed --json` (or `stopped`).
+   - Record **0–3 concise lessons** via `ops learn --kind gotcha|review_pattern|decision|convention --summary "..." [--path <prefix>] [--tag <tag>]` *only* if a rework, park, or genuine repo surprise occurred (skip if routine).
+   - Print the rendered `debrief.md` summary, including `git add -N` files, mission path, and `sap sw <worktree-name>` when `worktree_managed: true`.
+"""
+
+@derive(Eq, Show)
+pub struct SetupOptions {
+    pub local: bool = false,
+    pub dir: Option<str> = .None,
+    pub dry_run: bool = false,
+    pub force: bool = false,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct SetupResult {
+    pub target_path: str,
+    pub action: str,
+}
+
+pub fn resolve_setup_target(
+    options: SetupOptions,
+    cwd: str,
+    home: Option<str>,
+) -> str fails { Error } {
+    if options.dir is .Some(custom) {
+        let trimmed = custom.trim()
+        if trimmed.is_empty() {
+            fail .InvalidArgument { detail: "--dir must not be empty" }
+        }
+        return std.path.join(std.path.join(trimmed, "ops"), "SKILL.md")
+    }
+    if options.local {
+        let base = if cwd.is_empty() || cwd == "." {
+            ".agents/skills/ops"
+        } else {
+            std.path.join(cwd, ".agents/skills/ops")
+        }
+        return std.path.join(base, "SKILL.md")
+    }
+    let .Some(home_dir) = home else {
+        fail .Io { detail: "could not determine HOME directory (pass --local or --dir)" }
+    }
+    if home_dir.trim().is_empty() {
+        fail .Io { detail: "HOME directory is empty (pass --local or --dir)" }
+    }
+    std.path.join(std.path.join(home_dir, ".agents/skills/ops"), "SKILL.md")
+}
+
+priv fn file_kind_label(kind: std.sys.FileKind) -> str {
+    match kind {
+        .File => "file",
+        .Dir => "directory",
+        .Symlink => "symlink",
+        .Other => "entry",
+    }
+}
+
+pub fn install_skill(
+    options: SetupOptions,
+    cwd: str,
+) -> SetupResult needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let target = resolve_setup_target(options, cwd, std.sys.Env.var("HOME"))?
+
+    let existing: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(target)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        e => fail .Io { detail: "failed to inspect ${target}: ${e}" },
+    }
+    if existing is .Some(st) {
+        if st.kind is .Dir {
+            fail .TargetExists { path: target, kind: "directory" }
+        }
+        if !options.force {
+            fail .TargetExists {
+                path: target,
+                kind: file_kind_label(st.kind),
+            }
+        }
+    }
+
+    if options.dry_run {
+        let action = if existing.is_some() { "would_overwrite" } else { "would_install" }
+        return SetupResult { target_path: target, action }
+    }
+
+    let parent = try { std.path.parent(target)? } catch {
+        NotFound => ".",
+    }
+    if !parent.is_empty() && parent != "." {
+        try { std.sys.Fs.make_dir_all(parent)? } catch {
+            e => fail .Io { detail: "failed to create ${parent}: ${e}" },
+        }
+    }
+
+    let content = "${EMBEDDED_SKILL_MD}\n"
+    try { std.sys.Fs.write_atomic(target, std.bytes.of_str(content).view_of())? } catch {
+        e => fail .Io { detail: "failed to write ${target}: ${e}" },
+    }
+
+    let action = if existing.is_some() { "overwritten" } else { "installed" }
+    SetupResult { target_path: target, action }
+}

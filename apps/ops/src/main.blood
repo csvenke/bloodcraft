@@ -1,0 +1,395 @@
+namespace ops
+
+priv const VERSION: str = "0.1.0" // x-release-please-version
+
+@derive(cli.Command, Eq, Show)
+pub enum Cli {
+    @cli.Command(root: true)
+    Default {
+        @cli.Command(short: "v", help: "print version")
+        version: bool,
+    },
+    /// Print the embedded Agent Skill (SKILL.md) to stdout
+    Skill,
+    /// Install the embedded SKILL.md into ~/.agents/skills/ops/SKILL.md
+    Setup {
+        @cli.Command(help: "install into .agents/skills/ops/SKILL.md in the current directory")
+        local: bool,
+        @cli.Command(value_name: "PATH", help: "install into <PATH>/ops/SKILL.md")
+        dir: Option<str>,
+        @cli.Command(help: "show what would be installed without writing")
+        dry_run: bool,
+        @cli.Command(short: "f", help: "overwrite an existing file or symlink")
+        force: bool,
+        @cli.Command(help: "output result as JSON")
+        json: bool,
+    },
+    /// Initialize a new mission from a JSON manifest
+    Init {
+        @cli.Command(value_name: "FILE", help: "path to JSON mission spec (or '-' for stdin)")
+        spec: str,
+        @cli.Command(help: "run in the current worktree without creating a sap worktree")
+        in_place: bool,
+        @cli.Command(value_name: "PATH", help: "explicit worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(long: "type", value_name: "TYPE", help: "branch prefix type passed to `sap add`")
+        branch_type: Option<str>,
+        @cli.Command(help: "create a detached HEAD sap worktree")
+        detached: bool,
+        @cli.Command(long: "move", help: "move uncommitted changes into the new sap worktree")
+        move_changes: bool,
+        @cli.Command(value_name: "ID", help: "explicit harness session id")
+        session_id: Option<str>,
+        @cli.Command(help: "output mission metadata as JSON")
+        json: bool,
+    },
+    /// Show active mission status for the current worktree (single source of truth after compaction)
+    Status {
+        @cli.Command(value_name: "PATH", help: "worktree path to inspect")
+        worktree: Option<str>,
+        @cli.Command(help: "output status as JSON")
+        json: bool,
+    },
+    /// Run verification gates (baseline | run | final)
+    Gate {
+        @cli.Command(positional: true, value_name: "MODE", help: "gate mode: baseline, run, or final")
+        mode: str,
+        @cli.Command(value_name: "N", help: "task number (required for 'run' mode)")
+        task: Option<u64>,
+        @cli.Command(help: "run `git add -N` on untracked files when flake.nix is present")
+        intent_to_add: bool,
+        @cli.Command(value_name: "SEC", help: "override gate timeout in seconds")
+        timeout: Option<u64>,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(help: "output gate results as JSON")
+        json: bool,
+    },
+    /// Record task verdict or rework (verify | park | rework)
+    Task {
+        @cli.Command(positional: true, value_name: "TARGET", help: "task number or 'final'")
+        target: str,
+        @cli.Command(positional: true, value_name: "ACTION", help: "verify, park, or rework")
+        action: str,
+        @cli.Command(value_name: "TEXT", help: "optional note to attach")
+        note: Option<str>,
+        @cli.Command(long: "finding", value_name: "TEXT", help: "finding to record (repeatable)")
+        findings: Vec<str>,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(help: "output result as JSON")
+        json: bool,
+    },
+    /// Emit a deterministic review packet for a task or final review
+    Brief {
+        @cli.Command(positional: true, value_name: "TARGET", help: "task number or 'final'")
+        target: str,
+        @cli.Command(help: "prepend the harness-agnostic read-only review contract")
+        reviewer: bool,
+        @cli.Command(help: "do not inject matching repo memory lessons")
+        no_memory: bool,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+    },
+    /// Compute, save, or verify working-tree Blake3 digest around read-only reviews
+    TreeHash {
+        @cli.Command(value_name: "LABEL", help: "save hash under LABEL in mission state")
+        save: Option<str>,
+        @cli.Command(value_name: "LABEL", help: "verify current hash matches saved LABEL")
+        verify: Option<str>,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(help: "output result as JSON")
+        json: bool,
+    },
+    /// Cancel the active mission, snapshotting git and task state without touching files
+    Abort {
+        @cli.Command(value_name: "TEXT", help: "optional abort reason")
+        reason: Option<str>,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(help: "output result as JSON")
+        json: bool,
+    },
+    /// Close the active mission, render debrief.md, and update repo memory telemetry
+    Close {
+        @cli.Command(value_name: "STATUS", help: "final status: completed or stopped")
+        status: str,
+        @cli.Command(value_name: "FILE", help: "optional summary markdown file (or '-' for stdin)")
+        summary: Option<str>,
+        @cli.Command(value_name: "PATH", help: "worktree path to target")
+        worktree: Option<str>,
+        @cli.Command(help: "output result as JSON")
+        json: bool,
+    },
+    /// List recorded missions across all repos or the current repo
+    @cli.Command(alias: "ls")
+    List {
+        @cli.Command(short: "l", help: "plain list output")
+        list: bool,
+        @cli.Command(help: "filter to missions for the current repository")
+        repo: bool,
+        @cli.Command(help: "output missions as JSON")
+        json: bool,
+    },
+    /// Inspect a mission summary or debrief (interactive picker when omitted)
+    Show {
+        @cli.Command(positional: true, value_name: "SLUG", help: "mission id or slug")
+        slug: Option<str>,
+        @cli.Command(help: "output full mission state as JSON")
+        json: bool,
+    },
+    /// Inspect captured gate logs for a mission (interactive picker when omitted)
+    Logs {
+        @cli.Command(positional: true, value_name: "SLUG", help: "mission id or slug")
+        slug: Option<str>,
+        @cli.Command(positional: true, value_name: "GATE", help: "gate name or log filename")
+        gate: Option<str>,
+    },
+    /// Record a curated repo or global lesson for future missions
+    Learn {
+        @cli.Command(value_name: "KIND", help: "gotcha, review_pattern, decision, or convention")
+        kind: str,
+        @cli.Command(value_name: "TEXT", help: "concise one-line lesson summary")
+        summary: str,
+        @cli.Command(value_name: "TEXT", help: "optional additional context")
+        detail: Option<str>,
+        @cli.Command(long: "path", value_name: "PREFIX", help: "file or directory prefix this applies to (repeatable)")
+        paths: Vec<str>,
+        @cli.Command(long: "tag", value_name: "TAG", help: "keyword tag (repeatable)")
+        tags: Vec<str>,
+        @cli.Command(value_name: "ID", help: "mark an existing active lesson as superseded")
+        supersedes: Option<str>,
+        @cli.Command(help: "store as a cross-repo global lesson")
+        global: bool,
+        @cli.Command(help: "output saved lesson as JSON")
+        json: bool,
+    },
+    /// Recall relevant lessons, proven gate timings, and rework hotspots
+    Recall {
+        @cli.Command(help: "limit recall to current repository only")
+        repo: bool,
+        @cli.Command(value_name: "TEXT", help: "optional search query")
+        query: Option<str>,
+        @cli.Command(long: "path", value_name: "PREFIX", help: "file or directory prefix to match (repeatable)")
+        paths: Vec<str>,
+        @cli.Command(default: "8", value_name: "N", help: "maximum number of lessons to return")
+        limit: u64,
+        @cli.Command(help: "output recall packet as JSON")
+        json: bool,
+    },
+    /// Manage stored memory lessons (list | forget)
+    Memory {
+        @cli.Command(positional: true, value_name: "ACTION", help: "list or forget")
+        action: str,
+        @cli.Command(positional: true, value_name: "ID", help: "lesson id (required for forget)")
+        id: Option<str>,
+        @cli.Command(help: "show only current repo lessons")
+        repo: bool,
+        @cli.Command(help: "show only global lessons")
+        global: bool,
+        @cli.Command(help: "include superseded and forgotten lessons")
+        all: bool,
+        @cli.Command(help: "output as JSON")
+        json: bool,
+    },
+}
+
+pub fn ops_spec() -> cli.Spec {
+    let spec = cli.root("ops", "Deterministic, harness-agnostic autonomous coding mission CLI")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["ops <command> [options]"])
+}
+
+priv fn wants_json(cmd: Cli) -> bool {
+    match cmd {
+        .Setup { json, .. } => json,
+        .Init { json, .. } => json,
+        .Status { json, .. } => json,
+        .Gate { json, .. } => json,
+        .Task { json, .. } => json,
+        .TreeHash { json, .. } => json,
+        .Abort { json, .. } => json,
+        .Close { json, .. } => json,
+        .List { json, .. } => json,
+        .Show { json, .. } => json,
+        .Learn { json, .. } => json,
+        .Recall { json, .. } => json,
+        .Memory { json, .. } => json,
+        .Default { .. } | .Skill | .Brief { .. } | .Logs { .. } => false,
+    }
+}
+
+priv fn write_line(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${s}\n")?
+        0u8
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("Error: ${e}")
+            1u8
+        },
+    }
+}
+
+priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Stdio,
+    std.sys.Clock,
+    Git,
+    Sap,
+    GateRunner,
+    Picker,
+} fails { Error } {
+    match move cmd {
+        .Default { .. } => empty_output(),
+        .Skill => cmd_skill(),
+        .Setup { local, dir, dry_run, force, json } =>
+            cmd_setup(cwd, SetupOptions { local, dir, dry_run, force }, json)?,
+        .Init { spec, in_place, worktree, branch_type, detached, move_changes, session_id, json } =>
+            cmd_init(cwd, InitCommandOptions {
+                spec_path: spec,
+                in_place,
+                worktree,
+                branch_type,
+                detached,
+                move_changes,
+                session_id,
+                json,
+            })?,
+        .Status { worktree, json } => cmd_status(cwd, worktree, json)?,
+        .Gate { mode, task, intent_to_add, timeout, worktree, json } => {
+            let gate_opts = GateCommandOptions {
+                worktree,
+                intent_to_add,
+                timeout_override: timeout,
+                json,
+            }
+            match std.text.ascii_lower_str(mode.trim()) {
+                "baseline" => cmd_gate_baseline(cwd, gate_opts)?,
+                "run" => {
+                    let .Some(tid) = task else {
+                        fail .InvalidArgument { detail: "`ops gate run` requires --task <N>" }
+                    }
+                    cmd_gate_run(cwd, tid, gate_opts)?
+                },
+                "final" => cmd_gate_final(cwd, gate_opts)?,
+                other => fail .InvalidArgument {
+                    detail: "unknown gate mode '${other}' (expected: baseline, run, final)",
+                },
+            }
+        },
+        .Task { target, action, note, findings, worktree, json } =>
+            cmd_task(cwd, worktree, target, action, note, move findings, json)?,
+        .Brief { target, reviewer, no_memory, worktree } =>
+            cmd_brief(cwd, target, BriefOptions { worktree, reviewer, no_memory })?,
+        .TreeHash { save, verify, worktree, json } =>
+            cmd_tree_hash(cwd, worktree, save, verify, json)?,
+        .Abort { reason, worktree, json } =>
+            cmd_abort(cwd, worktree, reason, json)?,
+        .Close { status, summary, worktree, json } =>
+            cmd_close(cwd, worktree, status, summary, json)?,
+        .List { list: _, repo, json } =>
+            cmd_list(cwd, ListOptions { repo_only: repo, json })?,
+        .Show { slug, json } => cmd_show(cwd, slug, json)?,
+        .Logs { slug, gate } => cmd_logs(slug, gate)?,
+        .Learn { kind, summary, detail, paths, tags, supersedes, global, json } =>
+            cmd_learn(cwd, LearnOptions {
+                kind,
+                summary,
+                detail,
+                paths,
+                tags,
+                supersedes,
+                global,
+                json,
+            })?,
+        .Recall { repo, query, paths, limit, json } =>
+            cmd_recall(cwd, RecallOptions { repo_only: repo, query, paths, limit, json })?,
+        .Memory { action, id, repo, global, all, json } => {
+            match std.text.ascii_lower_str(action.trim()) {
+                "list" | "ls" => cmd_memory_list(
+                    cwd,
+                    MemoryListOptions { repo_only: repo, global_only: global, include_all: all, json },
+                )?,
+                "forget" => {
+                    let .Some(target_id) = id else {
+                        fail .InvalidArgument { detail: "`ops memory forget` requires <ID>" }
+                    }
+                    cmd_memory_forget(cwd, target_id, json)?
+                },
+                other => fail .InvalidArgument {
+                    detail: "unknown memory action '${other}' (expected: list, forget)",
+                },
+            }
+        },
+    }
+}
+
+pub fn run_cli(args: [str], cwd: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+    Git,
+    Sap,
+    GateRunner,
+    Picker,
+} {
+    let parsed = try { cli.parse_spec<Cli>(ops_spec(), args)? } catch {
+        u => return cli.report(move u),
+    }
+
+    if parsed is .Default { version } {
+        if version {
+            return write_line(VERSION)
+        }
+        let help = cli.help(ops_spec(), cli.ROOT_CMD, .Short)
+        let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(help)
+        match move outcome {
+            .Ok(_) | .Err(_) => (),
+        }
+        return 1u8
+    }
+
+    let json_mode = wants_json(parsed)
+    let out = try { dispatch(move parsed, cwd)? } catch {
+        err => {
+            if json_mode {
+                let _ = write_line(std.json.encode_pretty(to_json_error(err)))
+            } else {
+                std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+            }
+            return 1u8
+        },
+    }
+
+    for note in out.notes {
+        std.sys.Stdio.eprintln(note)
+    }
+    for line in out.stdout {
+        let rc = write_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        Git.Live,
+        Sap.Live,
+        GateRunner.Live,
+        Picker.Live,
+    } {
+        let raw_args = std.os.args()
+        run_cli(raw_args.view_of(), ".")
+    }
+}

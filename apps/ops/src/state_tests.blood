@@ -1,0 +1,241 @@
+namespace ops
+
+priv fn make_test_spec(with_gates: bool) -> InitSpec {
+    let gates: Vec<GateSpec> = if with_gates {
+        [
+            GateSpec { name: "lint", command: "nix run .#lint", timeout_sec: 60u64 },
+            GateSpec { name: "test", command: "nix run .#test", timeout_sec: 120u64 },
+        ]
+    } else {
+        []
+    }
+    InitSpec {
+        slug: "demo-mission",
+        objective: "Ship demo feature",
+        plan_md: "# Plan\nDetails.",
+        tasks: [
+            InitTaskSpec {
+                id: 1u64,
+                title: "First task",
+                criteria: ["Works"],
+                files: ["src/a.blood"],
+                risk: .Low,
+            },
+            InitTaskSpec {
+                id: 2u64,
+                title: "Second task",
+                criteria: ["Tested"],
+                files: ["src/b.blood"],
+                risk: .High,
+            },
+        ],
+        gates,
+    }
+}
+
+priv fn make_running_state(with_gates: bool) -> MissionState {
+    new_mission_state(
+        make_test_spec(with_gates),
+        NewMissionParams {
+            id: "2026-12-31-demo-mission",
+            repo: "/repos/app",
+            worktree: "/repos/app/demo",
+            worktree_managed: true,
+            branch: "feature/demo-mission",
+            base_commit: "aaaa1111",
+            session_id: .Some("ses_1"),
+            now: "2026-12-31T10:00:00Z",
+        },
+    )
+}
+
+priv fn gate_run(name: str, status: GateStatus) -> GateRun {
+    GateRun {
+        gate: name.clone(),
+        command: "cmd",
+        status,
+        exit_code: match status {
+            .Passed => .Some(0u8),
+            .TimedOut => .None,
+            .PreExistingFailure | .NewFailure => .Some(1u8),
+        },
+        signal: if status is .TimedOut { .Some(9u8) } else { .None },
+        elapsed_ms: 10u64,
+        log: "logs/${name}.log",
+        ran_at: "2026-12-31T10:01:00Z",
+    }
+}
+
+test "validate_init_spec rejects malformed slugs, non-sequential tasks, empty criteria, and bad gates" {
+    assert (try validate_init_spec(make_test_spec(true))).is_ok()
+
+    let bad_slugs: [str; 6] = ["", "-lead", "trail-", "a--b", "Upper", "bad/slash"]
+    for s in bad_slugs {
+        let spec = make_test_spec(false)
+        spec.slug = s.clone()
+        assert (try validate_init_spec(spec)).is_err()
+    }
+
+    let empty_tasks = make_test_spec(false)
+    empty_tasks.tasks = []
+    assert (try validate_init_spec(empty_tasks)).is_err()
+
+    let bad_id = make_test_spec(false)
+    bad_id.tasks[1].id = 3u64
+    assert (try validate_init_spec(bad_id)).is_err()
+
+    let empty_criteria = make_test_spec(false)
+    empty_criteria.tasks[0].criteria = ["   "]
+    assert (try validate_init_spec(empty_criteria)).is_err()
+
+    let dup_gate = make_test_spec(true)
+    dup_gate.gates[1].name = "lint"
+    assert (try validate_init_spec(dup_gate)).is_err()
+
+    let zero_timeout = make_test_spec(true)
+    zero_timeout.gates[0].timeout_sec = 0u64
+    assert (try validate_init_spec(zero_timeout)).is_err()
+}
+
+test "classify_gate_result distinguishes passed, pre_existing_failure, new_failure, and timed_out" {
+    let baseline: Vec<GateRun> = [
+        gate_run("lint", .Passed),
+        gate_run("test", .PreExistingFailure),
+        gate_run("bench", .TimedOut),
+    ]
+
+    assert classify_gate_result("lint", .Some(0u8), false, baseline.view_of()) == .Passed
+    assert classify_gate_result("lint", .Some(1u8), false, baseline.view_of()) == .NewFailure
+    assert classify_gate_result("test", .Some(1u8), false, baseline.view_of()) == .PreExistingFailure
+    assert classify_gate_result("test", .Some(0u8), false, baseline.view_of()) == .Passed
+    assert classify_gate_result("test", .None, true, baseline.view_of()) == .TimedOut
+    assert classify_gate_result("bench", .Some(1u8), false, baseline.view_of()) == .NewFailure
+}
+
+test "rework budget, close invariants, git guardrails, and canceled lockout" {
+    let state = make_running_state(true)
+    assert mission_phase(state) == "baseline"
+
+    record_baseline(mut state, [gate_run("lint", .Passed), gate_run("test", .PreExistingFailure)], "2026-12-31T10:01:00Z")?
+    // Re-recording baseline is rejected so regressions cannot be laundered as pre-existing.
+    assert (try record_baseline(mut state, [gate_run("lint", .PreExistingFailure)], "2026-12-31T10:01:30Z")) is .Err(.InvalidArgument { .. })
+    assert mission_phase(state) == "executing"
+    assert next_pending_task(state) == .Some(1u64)
+
+    // Rework clears stale task gate runs; second rework fails with ReworkBudgetExhausted.
+    record_task_gates(mut state, 1u64, [gate_run("lint", .Passed)], "2026-12-31T10:01:45Z")?
+    apply_task_rework(mut state, 1u64, .Some("fix bug"), ["blocker 1"], "2026-12-31T10:02:00Z")?
+    assert state.tasks[0].reworks_used == 1u64
+    assert state.tasks[0].last_gate_run.is_empty()
+    let second_rework: Result<(), Error> = try apply_task_rework(mut state, 1u64, .None, [], "2026-12-31T10:03:00Z")
+    assert second_rework is .Err(.ReworkBudgetExhausted { .. })
+
+    apply_task_verify(mut state, 1u64, .Some("clean"), [], "2026-12-31T10:04:00Z")?
+    apply_task_park(mut state, 2u64, .Some("needs decision"), [], "2026-12-31T10:05:00Z")?
+    assert mission_phase(state) == "final_gates"
+
+    // Cannot complete before final gates run, or with only a subset of configured gates.
+    assert (try apply_close(mut state, .Completed, "2026-12-31T10:06:00Z")) is .Err(.FinalGatesNotPassing { .. })
+    record_final_gates(mut state, [gate_run("lint", .Passed)], "2026-12-31T10:06:30Z")?
+    assert (try apply_close(mut state, .Completed, "2026-12-31T10:06:45Z")) is .Err(.FinalGatesNotPassing { .. })
+
+    // New failure blocks completion; pre_existing_failure does not.
+    record_final_gates(mut state, [gate_run("lint", .NewFailure), gate_run("test", .PreExistingFailure)], "2026-12-31T10:07:00Z")?
+    assert (try apply_close(mut state, .Completed, "2026-12-31T10:07:30Z")) is .Err(.FinalGatesNotPassing { .. })
+
+    record_final_gates(mut state, [gate_run("lint", .Passed), gate_run("test", .PreExistingFailure)], "2026-12-31T10:08:00Z")?
+    assert mission_phase(state) == "final_review"
+
+    // Final rework clears stale final gates so phase returns to final_gates.
+    apply_final_rework(mut state, ["fix edge case"], "2026-12-31T10:08:15Z")?
+    assert mission_phase(state) == "final_gates"
+    assert (try apply_close(mut state, .Completed, "2026-12-31T10:08:20Z")) is .Err(.FinalGatesNotPassing { .. })
+    record_final_gates(mut state, [gate_run("lint", .Passed), gate_run("test", .PreExistingFailure)], "2026-12-31T10:08:30Z")?
+    assert mission_phase(state) == "final_review"
+
+    // Git guardrail check.
+    assert (try check_git_guardrails(state, "aaaa1111", "feature/demo-mission")).is_ok()
+    assert (try check_git_guardrails(state, "bbbb2222", "feature/demo-mission")) is .Err(.GitGuardrailViolated { .. })
+    assert (try check_git_guardrails(state, "aaaa1111", "main")) is .Err(.GitGuardrailViolated { .. })
+
+    // Abort locks out all subsequent mutations.
+    apply_abort(mut state, .Some("stop now"), AbortSnapshot {}, "2026-12-31T10:09:00Z")?
+    assert state.status == .Canceled
+    assert (try apply_task_verify(mut state, 1u64, .None, [], "2026-12-31T10:10:00Z")) is .Err(.MissionNotRunning { .. })
+    assert (try record_final_gates(mut state, [], "2026-12-31T10:10:00Z")) is .Err(.MissionNotRunning { .. })
+    assert (try apply_close(mut state, .Stopped, "2026-12-31T10:10:00Z")) is .Err(.MissionNotRunning { .. })
+}
+
+test "verify: state machine enforces rework cap and terminal lockout across 200 random sequences" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "rework_blocked")
+    rt.expect(.Sometimes, "completed")
+    rt.expect(.Sometimes, "canceled_blocked")
+    rt.expect(.Sometimes, "final_rework_blocked")
+
+    let proof = verify.simulate_with(
+        "mission_state_machine",
+        verify.CampaignOptions { seed: 99u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let state = make_running_state(true)
+        let steps = tape.pick(18) + 4
+
+        for _ in 0..steps {
+            let was_terminal = !(state.status is .Running)
+            let op = tape.pick(7)
+            let res: Result<(), Error> = match op {
+                0 => {
+                    let tid = tape.pick(2) + 1u64
+                    let r: Result<(), Error> = try apply_task_rework(mut state, tid, .None, [], "t")
+                    if r is .Err(.ReworkBudgetExhausted { .. }) {
+                        let _ = rt.sometimes("rework_blocked", true)
+                    }
+                    r
+                },
+                1 => {
+                    let tid = tape.pick(2) + 1u64
+                    try apply_task_verify(mut state, tid, .None, [], "t")
+                },
+                2 => {
+                    let tid = tape.pick(2) + 1u64
+                    try apply_task_park(mut state, tid, .None, [], "t")
+                },
+                3 => try record_final_gates(mut state, [gate_run("lint", .Passed), gate_run("test", .Passed)], "t"),
+                4 => {
+                    let r: Result<(), Error> = try apply_final_rework(mut state, [], "t")
+                    if r is .Err(.ReworkBudgetExhausted { .. }) {
+                        let _ = rt.sometimes("final_rework_blocked", true)
+                    }
+                    r
+                },
+                5 => {
+                    let r: Result<(), Error> = try apply_close(mut state, .Completed, "t")
+                    if r.is_ok() {
+                        let _ = rt.sometimes("completed", true)
+                    }
+                    r
+                },
+                _ => try apply_abort(mut state, .Some("bye"), AbortSnapshot {}, "t"),
+            }
+
+            if was_terminal {
+                if !(res is .Err(.MissionNotRunning { .. })) {
+                    return verify.Check.fail("state", .Custom("terminal_mut"), "terminal state allowed mutation")
+                }
+                let _ = rt.sometimes("canceled_blocked", true)
+            }
+
+            for t in state.tasks {
+                if t.reworks_used > t.max_reworks {
+                    return verify.Check.fail("state", .Custom("rework_cap"), "task rework exceeded max")
+                }
+            }
+            if state.final_review.reworks_used > state.final_review.max_reworks {
+                return verify.Check.fail("state", .Custom("final_rework_cap"), "final review rework exceeded max")
+            }
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}
