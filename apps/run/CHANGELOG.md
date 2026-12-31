@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/csvenke/bloodworks/compare/run/v0.1.3...run/v0.1.4) (2026-12-31)
+
+
+### Features
+
+* **run:** add Blood, Elixir, and Nix runners ([271f7cf](https://github.com/csvenke/bloodworks/commit/271f7cf09aeb269823be9007993a494e347de1d8))
+
 ## [0.1.3](https://github.com/csvenke/bloodworks/compare/run/v0.1.2...run/v0.1.3) (2026-12-29)
 
 

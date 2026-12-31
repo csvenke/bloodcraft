@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.6](https://github.com/csvenke/bloodworks/compare/sap/v0.1.5...sap/v0.1.6) (2026-12-31)
+
+
+### Features
+
+* **llm:** add --print flag to llm commit ([3a520bc](https://github.com/csvenke/bloodworks/commit/3a520bc461d0e2cd62804fe86207f974aa4b2966))
+* **sap:** add pr subcommand to open worktrees for GitHub PRs ([92b8e2c](https://github.com/csvenke/bloodworks/commit/92b8e2cf1fdb7fe40527bfaefdf0ff703afe2ef0))
+
+
+### Bug Fixes
+
+* **llm:** fall back to origin/main or origin/master when origin/HEAD is unset ([11cbe64](https://github.com/csvenke/bloodworks/commit/11cbe64b5faef19941f406a6bddc39f9466bb274))
+
 ## [0.1.5](https://github.com/csvenke/bloodworks/compare/sap/v0.1.4...sap/v0.1.5) (2026-12-30)
 
 
