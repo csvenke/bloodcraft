@@ -22,8 +22,18 @@ nix/
   scripts/               `lint`, `test`, `build`, `benchmark`, `clean`
 apps/<name>/             Standalone software (each has `package.blood`, `README.md`, `src/`)
 pkg/<name>/              Shared internal Blood libraries (extract only on 2nd use)
+docs/                    Task-specific playbooks (testing, new apps, upgrading Blood)
 .agents/skills/blood/    Symlinked by `nix/shell.nix` to the pinned Blood toolchain's bundled skill
 ```
+
+## Playbooks
+
+Read the relevant playbook before starting these tasks:
+
+- **Designing an app or CLI:** [`docs/architecture.md`](docs/architecture.md)
+- **Writing or refactoring tests:** [`docs/testing.md`](docs/testing.md)
+- **Scaffolding a new app:** [`docs/adding-an-app.md`](docs/adding-an-app.md)
+- **Upgrading the Blood toolchain:** [`docs/upgrading-blood.md`](docs/upgrading-blood.md)
 
 ## Architecture & coding conventions
 
@@ -32,10 +42,7 @@ Follow the patterns established in `apps/dev/`:
 - **Boundary DI via Blood services:** define narrow `service` interfaces for side effects (`Discovery`, `Picker`, `Terminal`, etc.) and keep core domain logic and state transitions pure.
 - **Explicit capabilities:** declare the minimum `caps` and `ffi` needed in `apps/<name>/package.blood`. Transitive dependency `grants` are approved only at the root `workspace.blood`. Avoid `allow_ffi: true` unless genuinely required.
 - **CLI entrypoints:** prefer `@derive(cli.Command)` for command-line parsing.
-- **Colocated tests & benchmarks:** place `foo_tests.blood` and `foo_bench.blood` beside `foo.blood`.
-  - Test filesystem/I/O code hermetically with `provide { std.sys.MemFs }` and fake services.
-  - Add native `std.Tape` property tests for parsers, ranking/filtering, and invariants.
-  - Test TUIs headlessly with `tui.TestApp` when using `pkg/tui`.
+- **Colocated tests & benchmarks:** place `foo_tests.blood` and `foo_bench.blood` beside `foo.blood` (see [`docs/testing.md`](docs/testing.md)).
 - **Zero-warning lints:** code must pass `blood check` and `blood lint` (with `{"lexicon": true}`) with zero warnings or advices.
 - **Shared libraries (`pkg/`):** keep code inside `apps/<name>/` until a second app needs it, then promote it to `pkg/<lib>/`.
 
@@ -50,15 +57,6 @@ Remember: **Nix flakes only see git-tracked files** — run `git add` on new fil
   3. `nix run .#build` (or `nix run .#build -- <app>`)
   4. `nix flake check` (when touching `flake.nix` or `nix/**`)
 
-## Adding a new app
-
-1. Create `apps/<name>/package.blood` with `name: "<name>"`, `version: "0.1.0" // x-release-please-version`, `src: "src"`, and `entry: "<name>.main"`.
-2. Add `apps/<name>/src/main.blood` (annotate any `VERSION` constant with `// x-release-please-version`), colocated `*_tests.blood`, and `apps/<name>/README.md`.
-3. Register `apps/<name>` in `release-please-config.json` (with `component: "<name>"` and `extra-files`) and `.release-please-manifest.json`.
-4. Stage the new files with `git add` — `workspace.blood` and `flake.nix` auto-discover `apps/*` automatically (no edits to `flake.nix` needed).
-5. Add an entry to the apps table in the root `README.md`.
-6. Run the finish gate (`lint`, `test`, `build`, `nix run .#<name> -- --help` / `--version`).
-
 ## Commits & releases
 
 Releases are automated per-app via `release-please` (`.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`). **Commit subjects become the public release notes in `apps/<name>/CHANGELOG.md`**, so structure commits accordingly:
@@ -71,9 +69,3 @@ Releases are automated per-app via `release-please` (`.github/workflows/release.
 - **Merge strategy for multi-app PRs:** use **Rebase and merge** (or a merge commit) rather than squashing across `pkg/*` and multiple `apps/*` so `release-please` attributes each commit to the right app.
 - `release-please` opens a single combined Release PR for all changed apps, updating each app's `CHANGELOG.md`, `package.blood`, and any `// x-release-please-version`-annotated source files.
 - Merging the Release PR creates per-app `<app>/v<version>` tags and GitHub Releases, and triggers the `publish` matrix job to build and upload each app's Linux release tarball + `.sha256`.
-
-## Upgrading Blood
-
-1. Update `version`, platform SHA-256 hashes, and `bloodSrc` (`rev` + `hash`) in `nix/blood.nix`, and update the pinned version note above.
-2. Run `blood pkg update` to refresh `package.lock`, then fix any breaking changes across `pkg/*` and `apps/*` (`nix develop` / `direnv` automatically updates `.agents/skills/blood` to the new toolchain's bundled skill).
-3. Verify with `nix run .#lint`, `nix run .#test`, `nix run .#build`, `nix build .#default`, and `nix flake check`.
