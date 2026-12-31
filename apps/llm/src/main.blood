@@ -38,7 +38,7 @@ pub enum Cli {
 }
 
 pub fn llm_spec() -> cli.Spec {
-    let spec = cli.root("llm", "Effortless LLM-assisted developer workflows for the terminal")
+    let spec = cli.root("llm", "Draft commits, open PRs, and ask LLMs from your shell")
     cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
     cli.with_usage_lines(move spec, ["llm <command> [options]"])
 }

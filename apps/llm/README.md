@@ -1,6 +1,6 @@
 # llm
 
-Effortless LLM-assisted developer workflows for the terminal.
+Draft commits, open PRs, and ask LLMs from your shell.
 
 ## Install
 

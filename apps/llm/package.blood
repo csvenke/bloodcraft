@@ -1,4 +1,4 @@
-/// `llm`: effortless LLM-assisted developer workflows for the terminal, written in Blood.
+/// `llm`: draft commits, open PRs, and ask LLMs from your shell, written in Blood.
 Package {
     name: "llm"
     version: "0.1.3" // x-release-please-version
