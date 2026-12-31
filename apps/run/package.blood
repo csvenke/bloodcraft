@@ -1,4 +1,4 @@
-/// `run`: interactive project script runner for the terminal, written in Blood.
+/// `run`: auto-discover and run scripts across any project stack, written in Blood.
 Package {
     name: "run"
     version: "0.1.4" // x-release-please-version

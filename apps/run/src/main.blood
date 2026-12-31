@@ -27,7 +27,7 @@ priv struct Cli {
 }
 
 priv fn run_spec() -> cli.Spec {
-    let spec = cli.root("run", "Interactive project script runner for the terminal")
+    let spec = cli.root("run", "Auto-discover and run scripts across any project stack")
     cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
     cli.with_usage_lines(move spec, ["run [options] [dir]"])
 }

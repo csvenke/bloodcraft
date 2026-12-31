@@ -1,6 +1,6 @@
 # run
 
-Interactive project script runner for the terminal.
+Auto-discover and run scripts across any project stack.
 
 ## Install
 
