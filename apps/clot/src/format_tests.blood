@@ -9,22 +9,7 @@ test "shorten_home replaces home prefix with tilde" {
     assert shorten_home("/home/chsv/app", .None) == "/home/chsv/app"
 }
 
-test "dedupe_and_sort sorts by port and merges dual-stack entries" {
-    let input: Vec<Listener> = [
-        Listener { port: 8080u16, addr: "127.0.0.1", pid: 200u32, name: "dotnet" },
-        Listener { port: 3000u16, addr: "::", pid: 100u32, name: "node", cmdline: "node server.js" },
-        Listener { port: 3000u16, addr: "0.0.0.0", pid: 100u32, name: "node", cmdline: "node server.js" },
-    ]
-    let out = dedupe_and_sort(move input)
-    assert out.len() == 2
-    assert out[0].port == 3000u16
-    assert out[0].pid == 100u32
-    assert out[0].addr == "*"
-    assert out[1].port == 8080u16
-    assert out[1].pid == 200u32
-}
-
-test "picker_label and picker_detail format listener info" {
+test "picker_label, picker_detail, and format_list_lines format and align listener info" {
     let l = Listener {
         port: 3000u16,
         addr: "127.0.0.1",
@@ -35,15 +20,84 @@ test "picker_label and picker_detail format listener info" {
     }
     assert picker_label(l) == ":3000  node (1234)"
     assert picker_detail(l, .Some("/home/chsv")) == "~/repos/app — node server.js"
-}
 
-test "format_list_lines aligns columns" {
     let listeners = [
         Listener { port: 80u16, addr: "0.0.0.0", pid: 42u32, name: "caddy", cwd: .Some("/srv") },
         Listener { port: 5173u16, addr: "127.0.0.1", pid: 12345u32, name: "vite", cmdline: "vite --port 5173" },
     ]
     let lines = format_list_lines(listeners, .None)
-    assert lines.len() == 2
-    assert lines[0] == ":80    42     caddy  /srv"
-    assert lines[1] == ":5173  12345  vite   vite --port 5173"
+    assert lines == [
+        ":80    42     caddy  /srv",
+        ":5173  12345  vite   vite --port 5173",
+    ]
+}
+
+test "verify: dedupe_and_sort preserves distinct (port, pid) pairs, sorts, and merges dual-stack" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "merged_dual_stack")
+    rt.expect(.Sometimes, "non_wildcard_kept")
+
+    let proof = verify.simulate_with(
+        "dedupe_and_sort",
+        verify.CampaignOptions { seed: 29u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let addrs: [str; 4] = ["0.0.0.0", "::", "127.0.0.1", "::1"]
+        let ports: [u16; 4] = [80u16, 3000u16, 5173u16, 8080u16]
+        let pids: [u32; 4] = [100u32, 200u32, 300u32, 400u32]
+        let n = t.pick(8) + 1
+        let input: Vec<Listener> = Vec.with_capacity(n)
+        // Track distinct (port, pid) keys -> whether 0.0.0.0 and :: were both seen.
+        let keys: Set<u64> = Set.new()
+        let has_v4_any: Set<u64> = Set.new()
+        let has_v6_any: Set<u64> = Set.new()
+
+        for _ in 0..n {
+            let port = ports[t.pick(4)]
+            let pid = pids[t.pick(4)]
+            let addr = addrs[t.pick(4)].clone()
+            let key = port.to_u64() * 1_000_000u64 + pid.to_u64()
+            let _ = keys.insert(key)
+            if addr == "0.0.0.0" {
+                let _ = has_v4_any.insert(key)
+            } else if addr == "::" {
+                let _ = has_v6_any.insert(key)
+            }
+            input.push(Listener { port, addr, pid, name: "proc" })
+        }
+
+        let out = dedupe_and_sort(move input)
+        if out.len() != keys.len() {
+            return verify.Check.fail("completeness", .Custom("count"), "got ${out.len()} want ${keys.len()}")
+        }
+
+        for i in 0..out.len() {
+            let cur = out[i]
+            let key = cur.port.to_u64() * 1_000_000u64 + cur.pid.to_u64()
+            if !keys.contains(key) {
+                return verify.Check.fail("oracle", .Custom("unknown_key"), "unexpected (port, pid)")
+            }
+            let expect_star = has_v4_any.contains(key) && has_v6_any.contains(key)
+            if expect_star {
+                if cur.addr != "*" {
+                    return verify.Check.fail("merge", .Custom("expected_star"), "expected * got ${cur.addr}")
+                }
+                let _ = rt.sometimes("merged_dual_stack", true)
+            } else {
+                if cur.addr == "*" {
+                    return verify.Check.fail("merge", .Custom("unexpected_star"), "unexpected * for non-dual-stack")
+                }
+                let _ = rt.sometimes("non_wildcard_kept", true)
+            }
+            if i > 0 {
+                let prev = out[i - 1]
+                if prev.port > cur.port || (prev.port == cur.port && prev.pid >= cur.pid) {
+                    return verify.Check.fail("order", .Custom("unsorted_or_dup"), "order/dedupe violated")
+                }
+            }
+        }
+
+        .Pass
+    }
+    proof.assert_ok()
 }
