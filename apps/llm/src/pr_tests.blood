@@ -164,14 +164,33 @@ test "parse_pull_request rejects malformed, non-whitespace gap, and empty fields
     assert r4 == .Err(.ParsePr { detail: "generated pull request body is empty" })
 }
 
-test "prop: parse_pull_request round-trips arbitrary tag-safe titles and bodies" (seed: u64, mut random: std.Tape) {
-    let _ = seed
-    let title = pick_tag_safe_text(mut random, 24, false)
-    let body = pick_tag_safe_text(mut random, 48, true)
-    let raw = "<title>  ${title}  </title>\n \t\n<body>\n${body}\n</body>"
-    let parsed = parse_pull_request(raw)?
-    assert parsed.title == title
-    assert parsed.body == body
+test "verify: parse_pull_request round-trips tag-safe titles and bodies across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "multiline_body")
+    rt.expect(.Sometimes, "single_line_body")
+
+    let proof = verify.simulate_with(
+        "parse_pull_request",
+        verify.CampaignOptions { seed: 71u64, trials: 200u64 },
+        mut rt,
+    ) { mut random, mut rt =>
+        let title = pick_tag_safe_text(mut random, 24, false)
+        let body = pick_tag_safe_text(mut random, 48, true)
+        let raw = "<title>  ${title}  </title>\n \t\n<body>\n${body}\n</body>"
+        let parsed = try { parse_pull_request(raw)? } catch {
+            err => return verify.Check.fail("parse", .Custom("rejected"), "${format_error(err)}"),
+        }
+        if parsed.title != title || parsed.body != body {
+            return verify.Check.fail("roundtrip", .Custom("mismatch"), "title or body drifted")
+        }
+        if body.contains("\n") {
+            let _ = rt.sometimes("multiline_body", true)
+        } else {
+            let _ = rt.sometimes("single_line_body", true)
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }
 
 test "resolve_base_branch uses fallback candidates and reports failure" {
