@@ -26,154 +26,50 @@ test "decode_key maps terminal events to domain intents" {
     assert decode_key(.Key { code: 97u32, mods: 0u8, kind: terminal.KEY_RELEASE }).is_none()
 }
 
-test "tui initial render shows header, items, input, and footer" {
+test "tui renders boxed, auto-compact, forced-compact, filtered, no-match, and sanitized views" {
     let items = sample_items()
-    let state = init_state(items.view_of(), Config { title: "Projects" })
+
+    // Large terminal -> boxed layout with border.
+    let boxed = init_state(items.view_of(), Config { title: "Projects" })
     let app = tui.TestApp.new<Msg>(140u16, 35u16)
-    app.draw { mut v => draw(state, mut v) }
+    app.draw { mut v => draw(boxed, mut v) }
+    assert app.contains("Projects") && app.contains("(3/3)") && app.contains("╭")
+    assert app.contains("> _") && app.contains("dev-cli") && app.contains("/repos/frontend")
+    assert app.contains("ctrl+n") && app.contains("enter") && app.contains("esc")
 
-    assert app.contains("Projects")
-    assert app.contains("(3/3)")
-    assert app.contains("esc")
-    assert app.contains("> _")
-    assert app.contains("dev-cli")
-    assert app.contains("/repos/frontend")
-    assert app.contains("ctrl+n")
-    assert app.contains("enter")
-}
+    // Small terminal without compact: true -> auto-compact layout (no border).
+    let small_app = tui.TestApp.new<Msg>(80u16, 20u16)
+    small_app.draw { mut v => draw(boxed, mut v) }
+    assert small_app.contains("Projects") && small_app.contains("dev-cli") && !small_app.contains("╭")
 
-test "tui renders items without icon or detail cleanly" {
-    let items = [
-        Item { label: "make build" },
-        Item { label: "make test" },
-    ]
-    let state = init_state(items, Config { title: "Run" })
-    let app = tui.TestApp.new<Msg>(100u16, 20u16)
-    app.draw { mut v => draw(state, mut v) }
-
-    assert app.contains("Run")
-    assert app.contains("make build")
-    assert app.contains("make test")
-    assert !app.contains("()")
-}
-
-test "tui small layout renders compact view" {
-    let items = sample_items()
-    let state = init_state(items.view_of(), Config { title: "Projects" })
-    let app = tui.TestApp.new<Msg>(80u16, 20u16)
-    app.draw { mut v => draw(state, mut v) }
-
-    assert app.contains("Projects")
-    assert app.contains("dev-cli")
-    assert app.contains("frontend")
-}
-
-test "tui compact config forces compact view on large terminals" {
-    let items = sample_items()
-    let boxed_state = init_state(items.view_of(), Config { title: "Projects" })
-    let boxed_app = tui.TestApp.new<Msg>(140u16, 35u16)
-    boxed_app.draw { mut v => draw(boxed_state, mut v) }
-    assert boxed_app.contains("╭")
-
-    let compact_state = init_state(items.view_of(), Config { title: "Projects", compact: true })
+    // Large terminal with compact: true -> forced compact layout (no border).
+    let compact = init_state(items.view_of(), Config { title: "Projects", compact: true })
     let compact_app = tui.TestApp.new<Msg>(140u16, 35u16)
-    compact_app.draw { mut v => draw(compact_state, mut v) }
-    assert compact_app.contains("Projects")
-    assert compact_app.contains("dev-cli")
-    assert !compact_app.contains("╭")
-}
+    compact_app.draw { mut v => draw(compact, mut v) }
+    assert compact_app.contains("Projects") && compact_app.contains("dev-cli") && !compact_app.contains("╭")
 
-test "step navigation moves cursor and clamps at bounds" {
-    let items = sample_items()
-    let s0 = init_state(items.view_of(), Config {})
+    // Items without detail omit empty parentheses.
+    let no_detail = [Item { label: "make build" }, Item { label: "make test" }]
+    let nd_app = tui.TestApp.new<Msg>(100u16, 20u16)
+    nd_app.draw { mut v => draw(init_state(no_detail, Config { title: "Run" }), mut v) }
+    assert nd_app.contains("make build") && !nd_app.contains("()")
 
-    let (s1, a1) = step(move s0, .MoveUp)
-    assert a1 is .None && s1.cursor == 0
+    // UTF-8 filtering updates counter to (1/3), and no-match renders in boxed layout too.
+    let (filtered, _) = handle_key(move boxed, key_press(0xF8u32, 0u8))
+    let f_app = tui.TestApp.new<Msg>(140u16, 35u16)
+    f_app.draw { mut v => draw(filtered, mut v) }
+    assert f_app.contains("(1/3)") && f_app.contains("øl-project")
 
-    let (s2, a2) = step(move s1, .MoveDown)
-    assert a2 is .Redraw && s2.cursor == 1
+    let (no_match, _) = handle_key(move filtered, key_press(122u32, 0u8))
+    let nm_app = tui.TestApp.new<Msg>(140u16, 35u16)
+    nm_app.draw { mut v => draw(no_match, mut v) }
+    assert nm_app.contains("No matches") && nm_app.contains("╭")
 
-    let (s3, a3) = step(move s2, .MoveDown)
-    assert a3 is .Redraw && s3.cursor == 2
-
-    let (s4, a4) = step(move s3, .MoveDown)
-    assert a4 is .None && s4.cursor == 2
-
-    let (s5, a5) = step(move s4, .MoveUp)
-    assert a5 is .Redraw && s5.cursor == 1
-
-    let (s6, a6) = step(move s5, .Backspace)
-    assert a6 is .None
-
-    let (_, a7) = step(move s6, .ClearQuery)
-    assert a7 is .None
-}
-
-test "tui typing filters items, backspace deletes utf8 char, ctrl+c clears without quitting" {
-    let items = sample_items()
-    let state = init_state(items.view_of(), Config { title: "Projects" })
-    let app = tui.TestApp.new<Msg>(100u16, 24u16)
-
-    let (state, act1) = handle_key(move state, key_press(0xF8u32, 0u8))
-    assert act1 is .Redraw
-    assert state.query == "ø"
-    assert state.filtered.len() == 1
-    assert state.items[state.filtered[0]].label == "øl-project"
-
-    app.draw { mut v => draw(state, mut v) }
-    assert app.contains("(1/3)")
-    assert app.contains("øl-project")
-
-    let (state, act2) = handle_key(move state, key_press(terminal.KEY_BACKSPACE, 0u8))
-    assert act2 is .Redraw
-    assert state.query == ""
-    assert state.filtered.len() == 3
-
-    let (state, _) = handle_key(move state, key_press(122u32, 0u8))
-    let (state, _) = handle_key(move state, key_press(122u32, 0u8))
-    let (state, _) = handle_key(move state, key_press(122u32, 0u8))
-    assert state.filtered.is_empty()
-    app.draw { mut v => draw(state, mut v) }
-    assert app.contains("No matches")
-
-    let (state, act3) = handle_key(move state, key_press(99u32, terminal.MOD_CTRL))
-    assert act3 is .Redraw
-    assert state.query == ""
-    assert state.filtered.len() == 3
-}
-
-test "step enter selects original item index and esc cancels" {
-    let items = sample_items()
-    let s0 = init_state(items.view_of(), Config {})
-    let (s1, _) = step(move s0, .MoveDown)
-    let (s2, act) = step(move s1, .Select)
-    assert act is .Quit
-    assert s2.selected == .Some(1u64)
-
-    let c0 = init_state(items.view_of(), Config {})
-    let (c1, cact) = step(move c0, .Cancel)
-    assert cact is .Quit
-    assert c1.selected.is_none()
-}
-
-test "prop: InsertChar then Backspace restores query and ClearQuery resets all" (seed: u64, mut t: std.Tape) {
-    let items = sample_items()
-    let s0 = init_state(items.view_of(), Config {})
-    let idx = t.pick(26)
-    let ch = std.text.Char((97 + idx).to_u32())
-
-    let (s1, _) = step(move s0, .InsertChar { ch })
-    assert s1.query.len() == 1
-
-    let (s2, _) = step(move s1, .Backspace)
-    assert s2.query == ""
-    assert s2.filtered.len() == items.len()
-
-    let (s3, _) = step(move s2, .InsertChar { ch })
-    let (s4, a4) = step(move s3, .ClearQuery)
-    assert a4 is .Redraw
-    assert s4.query == ""
-    assert s4.filtered.len() == items.len()
+    // Escape sequences in labels/details are stripped.
+    let dirty = [Item { label: "bad\x1b[31mname", detail: "/repos/bad\x1b[31mname", icon: "D" }]
+    let san_app = tui.TestApp.new<Msg>(100u16, 20u16)
+    san_app.draw { mut v => draw(init_state(dirty, Config { title: "Projects" }), mut v) }
+    assert san_app.contains("badname") && san_app.contains("/repos/badname") && !san_app.contains("[31m")
 }
 
 test "visible_range scrolls window with cursor" {
@@ -184,16 +80,176 @@ test "visible_range scrolls window with cursor" {
     assert visible_range(10, 5, 9) == (5, 10)
 }
 
-test "draw sanitizes escape sequences in labels and details" {
-    let items = [
-        Item { label: "bad\x1b[31mname", detail: "/repos/bad\x1b[31mname", icon: "D" },
-        Item { label: "ok", detail: "/repos/ok", icon: "D" },
-    ]
-    let state = init_state(items, Config { title: "Projects" })
-    let app = tui.TestApp.new<Msg>(100u16, 20u16)
-    app.draw { mut v => draw(state, mut v) }
+priv fn check_state_invariants(s: State) -> Option<str> {
+    if s.filtered.is_empty() {
+        if s.cursor != 0 {
+            return .Some("cursor ${s.cursor} != 0 on empty filtered list")
+        }
+    } else if s.cursor >= s.filtered.len() {
+        return .Some("cursor ${s.cursor} >= filtered.len() ${s.filtered.len()}")
+    }
 
-    assert app.contains("badname")
-    assert app.contains("/repos/badname")
-    assert !app.contains("[31m")
+    let seen: Set<u64> = Set.new()
+    for idx in s.filtered {
+        if idx >= s.items.len() {
+            return .Some("filtered index ${idx} out of bounds")
+        }
+        if !seen.insert(idx) {
+            return .Some("duplicate filtered index ${idx}")
+        }
+    }
+
+    let view_h = 2u64
+    let (start, end) = visible_range(s.filtered.len(), view_h, s.cursor)
+    if s.filtered.is_empty() {
+        if start != 0 || end != 0 {
+            return .Some("visible_range non-empty for 0 items")
+        }
+    } else {
+        let want_w = std.num.min(s.filtered.len(), view_h)
+        if end - start != want_w || start > s.cursor || s.cursor >= end || end > s.filtered.len() {
+            return .Some("visible_range (${start}, ${end}) invalid for cursor ${s.cursor}")
+        }
+    }
+
+    .None
+}
+
+test "verify: picker state machine enforces exact transitions and invariants across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "moved_down")
+    rt.expect(.Sometimes, "moved_up")
+    rt.expect(.Sometimes, "top_clamp")
+    rt.expect(.Sometimes, "bottom_clamp")
+    rt.expect(.Sometimes, "empty_filter")
+    rt.expect(.Sometimes, "utf8_backspace_restores")
+    rt.expect(.Sometimes, "clear_query")
+    rt.expect(.Sometimes, "select_item")
+    rt.expect(.Sometimes, "select_empty")
+    rt.expect(.Sometimes, "cancel")
+
+    let chars: [u32; 6] = [97u32, 100u32, 102u32, 122u32, 0xF8u32, 45u32]
+
+    let proof = verify.simulate_with(
+        "picker_sm",
+        verify.CampaignOptions { seed: 99u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let items = sample_items()
+        let state = init_state(items.view_of(), Config { title: "Projects" })
+        let steps = t.pick(20) + 4
+
+        for _ in 0..steps {
+            let op = t.pick(7)
+            if op == 0 {
+                let prev = state.cursor
+                let (next, act) = step(move state, .MoveUp)
+                state = move next
+                if prev == 0 {
+                    if !(act is .None) || state.cursor != 0 {
+                        return verify.Check.fail("move_up", .Custom("top_clamp"), "MoveUp at 0 should be None")
+                    }
+                    let _ = rt.sometimes("top_clamp", true)
+                } else {
+                    if !(act is .Redraw) || state.cursor != prev - 1 {
+                        return verify.Check.fail("move_up", .Custom("step"), "MoveUp did not decrement cursor")
+                    }
+                    let _ = rt.sometimes("moved_up", true)
+                }
+            } else if op == 1 {
+                let prev = state.cursor
+                let at_bottom = state.filtered.is_empty() || prev + 1 >= state.filtered.len()
+                let (next, act) = step(move state, .MoveDown)
+                state = move next
+                if at_bottom {
+                    if !(act is .None) || state.cursor != prev {
+                        return verify.Check.fail("move_down", .Custom("bottom_clamp"), "MoveDown at bottom should be None")
+                    }
+                    let _ = rt.sometimes("bottom_clamp", true)
+                } else {
+                    if !(act is .Redraw) || state.cursor != prev + 1 {
+                        return verify.Check.fail("move_down", .Custom("step"), "MoveDown did not increment cursor")
+                    }
+                    let _ = rt.sometimes("moved_down", true)
+                }
+            } else if op == 2 {
+                let code = chars[t.pick(6)]
+                let ch = std.text.Char(code)
+                let before_query = state.query.clone()
+                let (s1, act1) = step(move state, .InsertChar { ch })
+                if !(act1 is .Redraw) || s1.cursor != 0 {
+                    return verify.Check.fail("insert", .Custom("cursor_reset"), "InsertChar must redraw and reset cursor")
+                }
+                if s1.filtered.is_empty() {
+                    let _ = rt.sometimes("empty_filter", true)
+                }
+                if t.pick(2) == 0 {
+                    let (s2, act2) = step(move s1, .Backspace)
+                    if !(act2 is .Redraw) || s2.query != before_query || s2.cursor != 0 {
+                        return verify.Check.fail("backspace", .Custom("inverse"), "Backspace did not restore query")
+                    }
+                    if code == 0xF8u32 {
+                        let _ = rt.sometimes("utf8_backspace_restores", true)
+                    }
+                    state = move s2
+                } else {
+                    state = move s1
+                }
+            } else if op == 3 {
+                let was_empty = state.query.is_empty()
+                let (next, act) = step(move state, .Backspace)
+                state = move next
+                if was_empty && !(act is .None) {
+                    return verify.Check.fail("backspace", .Custom("empty_noop"), "Backspace on empty query must be None")
+                }
+                if !was_empty && (!(act is .Redraw) || state.cursor != 0) {
+                    return verify.Check.fail("backspace", .Custom("reset"), "Backspace must redraw and reset cursor")
+                }
+            } else if op == 4 {
+                let was_empty = state.query.is_empty()
+                let (next, act) = step(move state, .ClearQuery)
+                state = move next
+                if was_empty {
+                    if !(act is .None) {
+                        return verify.Check.fail("clear", .Custom("empty_noop"), "ClearQuery on empty query must be None")
+                    }
+                } else {
+                    if !(act is .Redraw) || !state.query.is_empty() || state.filtered.len() != items.len() || state.cursor != 0 {
+                        return verify.Check.fail("clear", .Custom("reset"), "ClearQuery did not reset state")
+                    }
+                    let _ = rt.sometimes("clear_query", true)
+                }
+            } else if op == 5 {
+                let expected: Option<u64> = if !state.filtered.is_empty() {
+                    .Some(state.filtered[state.cursor])
+                } else {
+                    .None
+                }
+                let (done, act) = step(move state, .Select)
+                if !(act is .Quit) || done.selected != expected {
+                    return verify.Check.fail("select", .Custom("mismatch"), "Select returned wrong index")
+                }
+                if expected.is_some() {
+                    let _ = rt.sometimes("select_item", true)
+                } else {
+                    let _ = rt.sometimes("select_empty", true)
+                }
+                return .Pass
+            } else {
+                let (done, act) = step(move state, .Cancel)
+                if !(act is .Quit) || done.selected.is_some() {
+                    return verify.Check.fail("cancel", .Custom("selected"), "Cancel should return None")
+                }
+                let _ = rt.sometimes("cancel", true)
+                return .Pass
+            }
+
+            if check_state_invariants(state) is .Some(err) {
+                return verify.Check.fail("invariant", .Custom("broken"), err)
+            }
+        }
+
+        .Pass
+    }
+    proof.assert_ok()
 }

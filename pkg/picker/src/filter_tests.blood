@@ -10,6 +10,20 @@ priv fn fuzzy_score(query: str, target: str) -> Option<i64> {
     m.score_only(query, target)
 }
 
+priv fn item_score(item: Item, query: str) -> Option<i64> {
+    if query.is_empty() {
+        return .Some(0i64)
+    }
+    let s1 = fuzzy_score(query, item.label)
+    let s2: Option<i64> = if item.detail.is_empty() { .None } else { fuzzy_score(query, item.detail) }
+    match (s1, s2) {
+        (.Some(a), .Some(b)) => .Some(std.num.max(a, b)),
+        (.Some(a), .None) => .Some(a),
+        (.None, .Some(b)) => .Some(b),
+        (.None, .None) => .None,
+    }
+}
+
 priv fn pick_alpha(mut t: std.Tape, max_len: u64) -> str {
     let len = t.pick(max_len + 1)
     let b = std.bytes.Bytes.with_capacity(len)
@@ -26,264 +40,228 @@ priv fn pick_items(mut t: std.Tape, max_count: u64) -> Vec<Item> {
     let out: Vec<Item> = Vec.with_capacity(n)
     for _ in 0..n {
         let label = pick_alpha(mut t, 12)
-        let detail = "/$label"
+        let detail = if t.pick(4) == 0 { "" } else { "/${label}" }
         out.push(Item { label, detail })
     }
     out
 }
 
-test "filter empty query returns all" {
-    let items = [
-        Item { label: "project-a", detail: "/repos/project-a" },
-        Item { label: "project-b", detail: "/repos/project-b" },
-    ]
-    let res = filter(items, "")
-    assert res.len() == 2
-    assert res[0] == items[0] && res[1] == items[1]
-}
-
-test "filter matches by label" {
-    let items = [
-        Item { label: "frontend", detail: "/repos/frontend" },
-        Item { label: "backend", detail: "/repos/backend" },
-        Item { label: "api", detail: "/repos/api" },
-    ]
-    let res = filter(items, "front")
-    assert res.len() == 1
-    assert res[0].label == "frontend"
-}
-
-test "filter matches by detail" {
-    let items = [
+test "filter ranks consecutive and word-boundary matches first, searches detail, and handles case" {
+    let by_detail = [
         Item { label: "app", detail: "/home/user/repos/app" },
         Item { label: "lib", detail: "/home/user/libs/lib" },
     ]
-    let res = filter(items, "libs")
-    assert res.len() == 1
-    assert res[0].label == "lib"
-}
+    let detail_res = filter(by_detail, "libs")
+    assert detail_res.len() == 1 && detail_res[0].label == "lib"
+    assert filter(by_detail, "nonexistent").is_empty()
 
-test "filter works when detail is empty" {
-    let items = [
+    let no_detail = [
         Item { label: "dotnet run --project Api" },
         Item { label: "dotnet watch --project Web" },
     ]
-    let res = filter(items, "watch")
-    assert res.len() == 1
-    assert res[0].label == "dotnet watch --project Web"
-}
+    let nd_res = filter(no_detail, "watch")
+    assert nd_res.len() == 1 && nd_res[0].label == "dotnet watch --project Web"
 
-test "filter is case insensitive" {
-    let items = [Item { label: "MyProject", detail: "/repos/MyProject" }]
-    let queries = ["myproject", "MYPROJECT", "MyProject", "myPROJECT"]
-    for q in queries {
-        let res = filter(items, q)
-        assert res.len() == 1
+    let cased = [Item { label: "MyProject", detail: "/repos/MyProject" }]
+    for q in ["myproject", "MYPROJECT", "MyProject", "myPROJECT"] {
+        assert filter(cased, q).len() == 1
     }
-}
 
-test "filter no matches returns empty" {
-    let items = [
-        Item { label: "frontend", detail: "/repos/frontend" },
-        Item { label: "backend", detail: "/repos/backend" },
-    ]
-    let res = filter(items, "nonexistent")
-    assert res.is_empty()
-}
-
-test "filter partial matches" {
-    let items = [Item { label: "my-awesome-project", detail: "/repos/my-awesome-project" }]
-    let partials = ["my", "awesome", "project", "my-awesome", "awesome-project"]
-    for q in partials {
-        let res = filter(items, q)
-        assert res.len() == 1
-    }
-}
-
-test "filter empty item list" {
-    let items: Vec<Item> = []
-    let res = filter(items, "anything")
-    assert res.is_empty()
-}
-
-test "filter fuzzy matches out of order" {
-    let items = [
-        Item { label: "dev-cli", detail: "/repos/dev-cli" },
-        Item { label: "frontend", detail: "/repos/frontend" },
-    ]
-    let res = filter(items, "dc")
-    assert res.len() == 1
-    assert res[0].label == "dev-cli"
-}
-
-test "filter fuzzy ranks better matches first" {
-    let items = [
+    let ranking = [
         Item { label: "other-project", detail: "/repos/other-project" },
         Item { label: "dev-cli", detail: "/repos/dev-cli" },
         Item { label: "xdevxcli", detail: "/repos/xdevxcli" },
     ]
-    let res = filter(items, "devcli")
-    assert res.len() == 2
-    assert res[0].label == "dev-cli"
-}
+    let ranked = filter(ranking, "devcli")
+    assert ranked.len() == 2 && ranked[0].label == "dev-cli"
+    let dc_res = filter(ranking, "dc")
+    assert dc_res.len() == 2 && dc_res[0].label == "dev-cli"
 
-test "filter prefers word boundary matches" {
-    let items = [
+    let boundary = [
         Item { label: "xdev", detail: "/repos/xdev" },
         Item { label: "dev-cli", detail: "/repos/dev-cli" },
     ]
-    let res = filter(items, "dev")
-    assert res.len() == 2
-    assert res[0].label == "dev-cli"
+    assert filter(boundary, "dev")[0].label == "dev-cli"
+
+    assert (fuzzy_score("dev", "dev-cli") ?? -1) > (fuzzy_score("dev", "dXeXv") ?? -1)
+    assert (fuzzy_score("dev", "dev-cli") ?? -1) > (fuzzy_score("dev", "mydev") ?? -1)
+    assert fuzzy_score("abc", "cba").is_none()
 }
 
-test "filter matches Norwegian characters" {
-    let items = [
-        Item { label: "øl-project", detail: "/repos/øl-project" },
-        Item { label: "særen", detail: "/repos/særen" },
-        Item { label: "håland", detail: "/repos/håland" },
-    ]
-
-    let r1 = filter(items, "øl")
-    assert r1.len() == 1 && r1[0].label == "øl-project"
-
-    let r2 = filter(items, "sæ")
-    assert r2.len() == 1 && r2[0].label == "særen"
-
-    let r3 = filter(items, "hå")
-    assert r3.len() == 1 && r3[0].label == "håland"
-}
-
-test "filter Norwegian case insensitive" {
-    let items = [
+test "filter handles Norwegian UTF-8 case-insensitive, fuzzy, and word-boundary matching" {
+    let upper = [
         Item { label: "ØL-PROJECT", detail: "/repos/ØL-PROJECT" },
         Item { label: "SÆREN", detail: "/repos/SÆREN" },
         Item { label: "HÅLAND", detail: "/repos/HÅLAND" },
     ]
+    for q in ["øl", "øL", "ØL"] {
+        let r = filter(upper, q)
+        assert r.len() == 1 && r[0].label == "ØL-PROJECT"
+    }
+    for q in ["sæ", "SÆ"] {
+        let r = filter(upper, q)
+        assert r.len() == 1 && r[0].label == "SÆREN"
+    }
+    for q in ["hå", "HÅ"] {
+        let r = filter(upper, q)
+        assert r.len() == 1 && r[0].label == "HÅLAND"
+    }
 
-    assert filter(items, "øl")[0].label == "ØL-PROJECT"
-    assert filter(items, "øL")[0].label == "ØL-PROJECT"
-    assert filter(items, "ØL")[0].label == "ØL-PROJECT"
-    assert filter(items, "sæ")[0].label == "SÆREN"
-    assert filter(items, "SÆ")[0].label == "SÆREN"
-    assert filter(items, "hå")[0].label == "HÅLAND"
-    assert filter(items, "HÅ")[0].label == "HÅLAND"
-}
-
-test "filter Norwegian fuzzy matching" {
-    let items = [
+    let fuzzy_no = [
         Item { label: "første-prosjekt", detail: "/repos/første-prosjekt" },
         Item { label: "anden-prosjekt", detail: "/repos/anden-prosjekt" },
     ]
+    let fp = filter(fuzzy_no, "fp")
+    assert fp.len() == 1 && fp[0].label == "første-prosjekt"
 
-    let r1 = filter(items, "fp")
-    assert r1.len() == 1 && r1[0].label == "første-prosjekt"
-
-    let r2 = filter(items, "ap")
-    assert r2.len() == 1 && r2[0].label == "anden-prosjekt"
-}
-
-test "filter Norwegian word boundary" {
-    let items = [
+    let boundary_no = [
         Item { label: "xølx", detail: "/repos/xølx" },
         Item { label: "øl-project", detail: "/repos/øl-project" },
     ]
-    let res = filter(items, "øl")
-    assert res.len() == 2
-    assert res[0].label == "øl-project"
+    let br = filter(boundary_no, "øl")
+    assert br.len() == 2 && br[0].label == "øl-project"
 }
 
-test "score matches all characters in order" {
-    assert fuzzy_score("abc", "abc").is_some()
-    assert fuzzy_score("abc", "aXbXc").is_some()
-    assert fuzzy_score("dc", "dev-cli").is_some()
-    assert fuzzy_score("fnt", "frontend").is_some()
-    assert fuzzy_score("abc", "cba").is_none()
-    assert fuzzy_score("abc", "ab").is_none()
-    assert fuzzy_score("xyz", "abc").is_none()
-}
+test "verify: fuzzy_score invariants (including subsequences) hold across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "matched")
+    rt.expect(.Sometimes, "unmatched")
+    rt.expect(.Sometimes, "gapped_subseq")
 
-test "score consecutive matches score higher" {
-    let consecutive = fuzzy_score("dev", "dev-cli") ?? -1
-    let scattered = fuzzy_score("dev", "dXeXv") ?? -1
-    assert consecutive > scattered
-}
+    let proof = verify.simulate_with(
+        "fuzzy_score",
+        verify.CampaignOptions { seed: 42u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let q = pick_alpha(mut t, 10)
+        let target = pick_alpha(mut t, 14)
 
-test "score word boundary matches score higher" {
-    let at_start = fuzzy_score("dev", "dev-cli") ?? -1
-    let in_middle = fuzzy_score("dev", "mydev") ?? -1
-    assert at_start > in_middle
-}
+        match fuzzy_score(q, target) {
+            .Some(s) => {
+                let _ = rt.sometimes("matched", true)
+                if s < 0 {
+                    return verify.Check.fail("score", .Custom("negative_score"), "score ${s} < 0")
+                }
+            },
+            .None => {
+                let _ = rt.sometimes("unmatched", true)
+            },
+        }
 
-// Property-based tests (native Blood std.Tape)
+        if fuzzy_score("", target).is_none() {
+            return verify.Check.fail("empty_query", .Custom("empty_miss"), "empty query missed ${target}")
+        }
+        if fuzzy_score(target, target).is_none() {
+            return verify.Check.fail("exact", .Custom("exact_miss"), "exact match missed ${target}")
+        }
 
-test "prop: score is non-negative when matched" (seed: u64, mut t: std.Tape) {
-    let q = pick_alpha(mut t, 12)
-    let target = pick_alpha(mut t, 16)
-    let ok = match fuzzy_score(q, target) {
-        .Some(s) => s >= 0,
-        .None => true,
+        let extra = pick_alpha(mut t, 4)
+        let too_long = "${target}a${extra}"
+        if fuzzy_score(too_long, target).is_some() {
+            return verify.Check.fail("too_long", .Custom("longer_matched"), "${too_long} matched ${target}")
+        }
+
+        // Any subsequence obtained by deleting arbitrary characters from target must match.
+        let sub_buf = std.bytes.Bytes.with_capacity(target.len())
+        let skipped = false
+        for i in 0..target.len() {
+            if t.pick(2) == 0 {
+                sub_buf.push_byte(target.byte(i))
+            } else {
+                skipped = true
+            }
+        }
+        let sub = sub_buf.to_str() ?? ""
+        if fuzzy_score(sub, target).is_none() {
+            return verify.Check.fail("subseq", .Custom("subseq_miss"), "${sub} missed ${target}")
+        }
+        if skipped && !sub.is_empty() {
+            let _ = rt.sometimes("gapped_subseq", true)
+        }
+
+        .Pass
     }
-    assert ok
+    proof.assert_ok()
 }
 
-test "prop: empty query always matches" (seed: u64, mut t: std.Tape) {
-    let target = pick_alpha(mut t, 16)
-    assert fuzzy_score("", target).is_some()
-}
+test "verify: filter_indices matches score oracle, order, and exact idempotence across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "empty_items")
+    rt.expect(.Sometimes, "empty_query")
+    rt.expect(.Sometimes, "partial_match")
+    rt.expect(.Sometimes, "no_match")
 
-test "prop: ascii query longer than target never matches" (seed: u64, mut t: std.Tape) {
-    let target = pick_alpha(mut t, 10)
-    let extra = pick_alpha(mut t, 5)
-    let q = "${target}a${extra}"
-    assert fuzzy_score(q, target).is_none()
-}
+    let proof = verify.simulate_with(
+        "filter_indices",
+        verify.CampaignOptions { seed: 7u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let items = pick_items(mut t, 10)
+        let q = if t.pick(5) == 0 { "" } else { pick_alpha(mut t, 5) }
 
-test "prop: exact match always succeeds" (seed: u64, mut t: std.Tape) {
-    let s = pick_alpha(mut t, 16)
-    assert fuzzy_score(s, s).is_some()
-}
+        if items.is_empty() {
+            let _ = rt.sometimes("empty_items", true)
+        }
+        if q.is_empty() {
+            let _ = rt.sometimes("empty_query", true)
+        }
 
-test "prop: prefix always matches" (seed: u64, mut t: std.Tape) {
-    let tail = pick_alpha(mut t, 15)
-    let target = "a${tail}"
-    let half = target.len() / 2
-    let prefix_len = if half > 0 { half } else { 1 }
-    let prefix = target[0..prefix_len].clone()
-    assert fuzzy_score(prefix, target).is_some()
-}
+        let indices = filter_indices(items.view_of(), q)
 
-test "prop: filter_indices returns valid distinct indices in bounds" (seed: u64, mut t: std.Tape) {
-    let items = pick_items(mut t, 12)
-    let q = pick_alpha(mut t, 6)
-    let indices = filter_indices(items, q)
-    let seen: Set<u64> = Set.new()
-    for idx in indices {
-        assert idx < items.len()
-        assert seen.insert(idx)
+        // Independent oracle: count how many items actually match.
+        let expected_count: u64 = 0
+        for item in items {
+            if item_score(item, q).is_some() {
+                expected_count += 1
+            }
+        }
+        if indices.len() != expected_count {
+            return verify.Check.fail("oracle", .Custom("count"), "got ${indices.len()} want ${expected_count}")
+        }
+
+        if q.is_empty() {
+            for i in 0..items.len() {
+                if indices[i] != i {
+                    return verify.Check.fail("empty_query", .Custom("order"), "empty query reordered")
+                }
+            }
+        }
+
+        // Every returned index is in bounds, distinct, matches, and is non-increasing by score.
+        let seen: Set<u64> = Set.new()
+        let prev_score: Option<i64> = .None
+        for idx in indices {
+            if idx >= items.len() {
+                return verify.Check.fail("bounds", .Custom("oob"), "index ${idx} >= ${items.len()}")
+            }
+            if !seen.insert(idx) {
+                return verify.Check.fail("distinct", .Custom("dup"), "duplicate index ${idx}")
+            }
+            let .Some(sc) = item_score(items[idx], q) else {
+                return verify.Check.fail("oracle", .Custom("false_pos"), "returned non-matching index ${idx}")
+            }
+            if prev_score is .Some(ps) && sc > ps {
+                return verify.Check.fail("order", .Custom("unsorted"), "score ${sc} > previous ${ps}")
+            }
+            prev_score = .Some(sc)
+        }
+
+        if !items.is_empty() && !q.is_empty() {
+            if indices.is_empty() {
+                let _ = rt.sometimes("no_match", true)
+            } else if indices.len() < items.len() {
+                let _ = rt.sometimes("partial_match", true)
+            }
+        }
+
+        // Exact element-wise idempotence.
+        let once = [items[i].clone() for i in indices]
+        let twice = filter(once.view_of(), q)
+        if twice != once {
+            return verify.Check.fail("idempotent", .Custom("drift"), "second filter changed items or order")
+        }
+
+        .Pass
     }
-}
-
-test "prop: filter result never larger than input" (seed: u64, mut t: std.Tape) {
-    let items = pick_items(mut t, 12)
-    let q = pick_alpha(mut t, 6)
-    let res = filter(items, q)
-    assert res.len() <= items.len()
-}
-
-test "prop: empty query returns all items" (seed: u64, mut t: std.Tape) {
-    let items = pick_items(mut t, 12)
-    let res = filter(items, "")
-    assert res.len() == items.len()
-}
-
-test "prop: filtering is idempotent" (seed: u64, mut t: std.Tape) {
-    let items = pick_items(mut t, 12)
-    let q = pick_alpha(mut t, 6)
-    let first = filter(items, q)
-    let second = filter(first.view_of(), q)
-    assert first.len() == second.len()
-    for i in 0..first.len() {
-        assert first[i] == second[i]
-    }
+    proof.assert_ok()
 }
