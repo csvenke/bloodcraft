@@ -1,0 +1,247 @@
+namespace dev
+
+priv const TERM_ICON: str = ""
+
+pub layer WorkspaceEditor.Live: WorkspaceEditor needs { std.sys.Env, std.sys.Process } {
+    fn rename_tab(project_name: str) {
+        let mux = detect_multiplexer_from_env()
+        let title = format_tab_title(project_name)
+        if build_rename_command(mux, title) is .Some(spec) {
+            run_command_best_effort(move spec)
+        }
+    }
+
+    fn open_editor(project_path: str) fails { Error } {
+        let editor = resolve_editor_from_env()?
+        let mux = detect_multiplexer_from_env()
+        // Child processes receive `project_path` explicitly (--cwd / -c / in_dir)
+        // instead of mutating process-wide chdir.
+        run_command_interactive(build_editor_command(mux, editor, project_path))?
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Multiplexer {
+    Zellij,
+    Tmux,
+    Default,
+}
+
+@derive(Eq, Show)
+priv struct CommandSpec {
+    program: str,
+    cwd: str,
+    args: Vec<str>,
+}
+
+priv fn format_tab_title(project_name: str) -> str {
+    "${TERM_ICON} ${project_name}"
+}
+
+priv fn detect_multiplexer_from_env() -> Multiplexer needs { std.sys.Env } {
+    detect_multiplexer(std.sys.Env.var_non_empty("ZELLIJ"), std.sys.Env.var_non_empty("TMUX"))
+}
+
+priv fn detect_multiplexer(zellij: Option<str>, tmux: Option<str>) -> Multiplexer {
+    if zellij.is_some() {
+        return .Zellij
+    }
+    if tmux.is_some() {
+        return .Tmux
+    }
+    .Default
+}
+
+priv fn resolve_editor_from_env() -> str needs { std.sys.Env } fails { Error } {
+    select_editor(std.sys.Env.var_non_empty("VISUAL"), std.sys.Env.var_non_empty("EDITOR"))?
+}
+
+priv fn select_editor(visual: Option<str>, editor: Option<str>) -> str fails { Error } {
+    if visual is .Some(cmd) {
+        if !split_editor_command(cmd).is_empty() {
+            return cmd.clone()
+        }
+    }
+    if editor is .Some(cmd) {
+        if !split_editor_command(cmd).is_empty() {
+            return cmd.clone()
+        }
+    }
+    fail .NoEditor
+}
+
+priv fn build_editor_command(mux: Multiplexer, editor: str, project_path: str) -> CommandSpec {
+    let parts = split_editor_command(editor)
+    let program = if parts.is_empty() { editor.clone() } else { parts[0].clone() }
+    let extra_args: Vec<str> = if parts.len() > 1 {
+        [parts[i].clone() for i in 1..parts.len()]
+    } else {
+        []
+    }
+
+    match mux {
+        .Zellij => {
+            let args: Vec<str> = ["run", "--cwd", project_path.clone(), "-c", "-i", "--", program]
+            std.Vec.append_move(mut args, move extra_args)
+            CommandSpec { program: "zellij", cwd: "", args }
+        },
+        .Tmux => {
+            let args: Vec<str> = ["respawn-pane", "-k", "-c", project_path.clone(), program]
+            std.Vec.append_move(mut args, move extra_args)
+            CommandSpec { program: "tmux", cwd: "", args }
+        },
+        .Default => {
+            extra_args.push(".")
+            CommandSpec { program, cwd: project_path.clone(), args: extra_args }
+        },
+    }
+}
+
+priv fn build_rename_command(mux: Multiplexer, title: str) -> Option<CommandSpec> {
+    match mux {
+        .Zellij => .Some(CommandSpec {
+            program: "zellij",
+            cwd: "",
+            args: ["action", "rename-tab", title.clone()],
+        }),
+        .Tmux => .Some(CommandSpec {
+            program: "tmux",
+            cwd: "",
+            args: ["rename-window", title.clone()],
+        }),
+        .Default => .None,
+    }
+}
+
+priv fn run_command_interactive(move spec: CommandSpec) needs { std.sys.Process } fails { Error } {
+    let program = spec.program.clone()
+    let cmd = to_sys_command(move spec)
+    let options = std.sys.SpawnOptions {
+        stdin: .Inherit,
+        stdout: .Inherit,
+        stderr: .Inherit,
+        own_group: false,
+        reset_sigpipe: true,
+    }
+
+    let exit = try {
+        let child = std.sys.spawn_io(cmd, options)?
+        child.wait()?
+    } catch {
+        std.sys.IoError { kind, path } => fail .EditorFailed {
+            program,
+            detail: "${kind} (${path})",
+        },
+    }
+
+    check_exit_status(program, exit)?
+}
+
+priv fn check_exit_status(program: str, exit: std.sys.Exit) fails { Error } {
+    match exit {
+        .Code { code: 0 } => (),
+        .Code { code } => fail .EditorFailed {
+            program: program.clone(),
+            detail: "exited with status ${code}",
+        },
+        .Signal { number } => fail .EditorFailed {
+            program: program.clone(),
+            detail: "terminated by signal ${number}",
+        },
+        .Unknown => fail .EditorFailed {
+            program: program.clone(),
+            detail: "unknown exit status",
+        },
+    }
+}
+
+priv fn run_command_best_effort(move spec: CommandSpec) needs { std.sys.Process } {
+    let outcome: Result<std.sys.Output, std.sys.IoError> =
+        try std.sys.Process.run_status(to_sys_command(move spec))
+    match move outcome {
+        .Ok(_) | .Err(_) => (),
+    }
+}
+
+priv fn to_sys_command(move spec: CommandSpec) -> std.sys.Command {
+    let cmd = std.sys.command(spec.program)
+    std.Vec.append_move(mut cmd.args, move spec.args)
+    if !spec.cwd.is_empty() {
+        std.sys.in_dir(mut cmd, spec.cwd)
+    }
+    cmd
+}
+
+priv fn split_editor_command(raw: str) -> Vec<str> {
+    let bytes: [u8] = raw
+    let tokens: Vec<str> = []
+    let token = std.bytes.Bytes.new()
+    let in_token = false
+    let quote: u8 = 0u8
+    let i: u64 = 0
+
+    while i < bytes.len() {
+        if quote != 0u8 {
+            i = step_quoted_byte(bytes, i, mut quote, mut token)
+        } else {
+            step_unquoted_byte(bytes[i], mut quote, mut in_token, mut token, mut tokens)
+            i += 1
+        }
+    }
+
+    flush_token(mut in_token, mut token, mut tokens)
+    tokens
+}
+
+priv fn step_quoted_byte(
+    bytes: [u8],
+    i: u64,
+    mut quote: u8,
+    mut token: std.bytes.Bytes,
+) -> u64 {
+    let b = bytes[i]
+    if b == quote {
+        quote = 0u8
+        return i + 1
+    }
+    if quote == '"' && b == '\\' && i + 1 < bytes.len() {
+        let next = bytes[i + 1]
+        if next == '"' || next == '\\' {
+            token.push_byte(next)
+            return i + 2
+        }
+    }
+    token.push_byte(b)
+    i + 1
+}
+
+priv fn step_unquoted_byte(
+    b: u8,
+    mut quote: u8,
+    mut in_token: bool,
+    mut token: std.bytes.Bytes,
+    mut tokens: Vec<str>,
+) {
+    if b == '\'' || b == '"' {
+        quote = b
+        in_token = true
+    } else if is_ascii_whitespace(b) {
+        flush_token(mut in_token, mut token, mut tokens)
+    } else {
+        token.push_byte(b)
+        in_token = true
+    }
+}
+
+priv fn flush_token(
+    mut in_token: bool,
+    mut token: std.bytes.Bytes,
+    mut tokens: Vec<str>,
+) {
+    if !in_token {
+        return
+    }
+    tokens.push(token.to_str() ?? "")
+    token.clear()
+    in_token = false
+}

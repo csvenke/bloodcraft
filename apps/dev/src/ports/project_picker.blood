@@ -1,0 +1,5 @@
+namespace dev
+
+pub service ProjectPicker {
+    fn pick_project(projects: [Project]) -> Option<Project> fails { Error }
+}

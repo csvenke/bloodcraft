@@ -1,0 +1,11 @@
+namespace dev
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+    NoProjects,
+    Cancelled,
+    UnsupportedShell { shell: str },
+    NoEditor,
+    EditorFailed { program: str, detail: str },
+}

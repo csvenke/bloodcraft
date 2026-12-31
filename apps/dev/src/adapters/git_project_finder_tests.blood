@@ -1,0 +1,70 @@
+namespace dev
+
+test "ProjectFinder.Live finds git repos and ignores non-git or hidden dirs" {
+    provide { TestFinder } {
+        make_repo("/home/user/project-a")?
+        make_repo("/home/user/project-b")?
+        make_repo("/home/user/.hidden/secret-project")?
+        std.sys.Fs.make_dir_all("/home/user/not-a-project")?
+
+        let found = ProjectFinder.find_projects(["/home/user"])?
+        assert found.len() == 2
+        assert found.contains(Project { name: "project-a", path: "/home/user/project-a" })
+        assert found.contains(Project { name: "project-b", path: "/home/user/project-b" })
+    }
+}
+
+test "ProjectFinder.Live respects max depth and stops at parent git repo" {
+    provide { TestFinder } {
+        make_repo("/org/project")?
+        make_repo("/org/deep/nested/project")?
+
+        let depth_found = ProjectFinder.find_projects(["/"])?
+        assert depth_found == [Project { name: "project", path: "/org/project" }]
+    }
+
+    provide { TestFinder } {
+        make_repo("/home/user/parent")?
+        make_repo("/home/user/parent/-nested")?
+
+        let nested_found = ProjectFinder.find_projects(["/home/user"])?
+        assert nested_found == [Project { name: "parent", path: "/home/user/parent" }]
+    }
+}
+
+test "ProjectFinder.Live handles multiple roots, deduplicates, and returns empty when none match" {
+    provide { TestFinder } {
+        make_repo("/root1/project-a")?
+        make_repo("/root2/project-b")?
+        std.sys.Fs.make_dir_all("/empty/not-a-project")?
+
+        assert ProjectFinder.find_projects([])?.is_empty()
+        assert ProjectFinder.find_projects(["/empty"])?.is_empty()
+
+        let multi = ProjectFinder.find_projects(["/root1", "/root2", "/root1"])?
+        assert multi.len() == 2
+        assert multi.contains(Project { name: "project-a", path: "/root1/project-a" })
+        assert multi.contains(Project { name: "project-b", path: "/root2/project-b" })
+    }
+}
+
+test "ProjectFinder.Live fails on nonexistent sole root but tolerates partial missing roots" {
+    provide { TestFinder } {
+        let missing = try ProjectFinder.find_projects(["/nonexistent/path"])
+        assert missing is .Err(.Io)
+
+        make_repo("/valid/project-a")?
+        let partial = ProjectFinder.find_projects(["/nonexistent", "/valid"])?
+        assert partial == [Project { name: "project-a", path: "/valid/project-a" }]
+    }
+}
+
+priv layer TestFinder = {
+    std.sys.MemFs,
+    std.tasks.Tasks.Deterministic,
+    ProjectFinder.Live,
+}
+
+priv fn make_repo(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(path, ".git"))?
+}

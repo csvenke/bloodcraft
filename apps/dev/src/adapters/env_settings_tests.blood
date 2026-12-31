@@ -1,0 +1,22 @@
+namespace dev
+
+test "parse_default_roots prefers DEV_PATHS then HOME then empty" {
+    assert parse_default_roots(.Some("/work /personal"), .Some("/home/alice")) == ["/work", "/personal"]
+    assert parse_default_roots(.Some("  /a\t/b\n/c  "), .None) == ["/a", "/b", "/c"]
+    assert parse_default_roots(.Some("   "), .Some("/home/alice")) == ["/home/alice"]
+    assert parse_default_roots(.None, .Some("/home/alice")) == ["/home/alice"]
+    assert parse_default_roots(.None, .Some("")).is_empty()
+    assert parse_default_roots(.None, .None).is_empty()
+}
+
+test "Settings.Live reads DEV_PATHS and HOME from environment" {
+    let env = std.sys.EnvMap.from([("DEV_PATHS", "/work /personal"), ("HOME", "/home/alice")])?
+    provide { std.sys.Env.Fixed(move env), Settings.Live } {
+        assert Settings.default_search_roots() == ["/work", "/personal"]
+    }
+
+    let home_only = std.sys.EnvMap.from([("HOME", "/home/alice")])?
+    provide { std.sys.Env.Fixed(move home_only), Settings.Live } {
+        assert Settings.default_search_roots() == ["/home/alice"]
+    }
+}

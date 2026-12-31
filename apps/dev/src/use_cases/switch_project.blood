@@ -1,0 +1,44 @@
+namespace dev
+
+/// Discovers projects under the given roots (or default settings), lets the user
+/// pick one, and either returns its path or opens it in the workspace editor.
+pub fn switch_project(cli_roots: [str], action: SwitchAction) -> SwitchOutcome needs {
+    Settings,
+    ProjectFinder,
+    ProjectPicker,
+    WorkspaceEditor,
+} fails { Error } {
+    let roots = resolve_search_roots(cli_roots)
+    let projects = ProjectFinder.find_projects(roots.view_of())?
+    if projects.is_empty() {
+        fail .NoProjects
+    }
+
+    let .Some(selected) = ProjectPicker.pick_project(projects.view_of())? else {
+        fail .Cancelled
+    }
+
+    apply_switch_action(selected, action)?
+}
+
+priv fn resolve_search_roots(cli_roots: [str]) -> Vec<str> needs { Settings } {
+    if !cli_roots.is_empty() {
+        return [root.clone() for root in cli_roots]
+    }
+    Settings.default_search_roots()
+}
+
+priv fn apply_switch_action(project: Project, action: SwitchAction) -> SwitchOutcome needs {
+    WorkspaceEditor,
+} fails { Error } {
+    match action {
+        .PrintPath => .PathSelected(project.path.clone()),
+        .OpenEditor { update_tab_title } => {
+            if update_tab_title {
+                WorkspaceEditor.rename_tab(project.name)
+            }
+            WorkspaceEditor.open_editor(project.path)?
+            .EditorOpened
+        },
+    }
+}

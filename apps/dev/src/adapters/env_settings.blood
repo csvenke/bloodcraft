@@ -1,0 +1,52 @@
+namespace dev
+
+pub layer Settings.Live: Settings needs { std.sys.Env } {
+    fn default_search_roots() -> Vec<str> {
+        parse_default_roots(std.sys.Env.var("DEV_PATHS"), std.sys.Env.var("HOME"))
+    }
+}
+
+priv fn parse_default_roots(dev_paths: Option<str>, home: Option<str>) -> Vec<str> {
+    if dev_paths is .Some(raw) {
+        let fields = split_whitespace_fields(raw)
+        if !fields.is_empty() {
+            return fields
+        }
+    }
+
+    if home is .Some(dir) {
+        if !dir.is_empty() {
+            return [dir.clone()]
+        }
+    }
+
+    []
+}
+
+priv fn split_whitespace_fields(text: str) -> Vec<str> {
+    let bytes: [u8] = text
+    let fields: Vec<str> = []
+    let start: u64 = 0
+    let in_word = false
+
+    for i in 0..bytes.len() {
+        if is_ascii_whitespace(bytes[i]) {
+            if in_word {
+                fields.push(text[start..i].clone())
+                in_word = false
+            }
+        } else if !in_word {
+            start = i
+            in_word = true
+        }
+    }
+
+    if in_word {
+        fields.push(text[start..bytes.len()].clone())
+    }
+    fields
+}
+
+priv fn is_ascii_whitespace(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
