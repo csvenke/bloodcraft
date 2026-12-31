@@ -58,9 +58,13 @@ priv layer FakeTreeGit(
     fn is_clean(_dir: str) -> bool fails { Error } { porcelain.is_empty() }
     fn status_porcelain(_dir: str) -> Vec<str> fails { Error } { porcelain.clone() }
     fn changed_files(_dir: str) -> Vec<str> fails { Error } { changed.clone() }
+    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } { changed.clone() }
     fn untracked_files(_dir: str) -> Vec<str> fails { Error } { untracked.clone() }
     fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } {
         parse_intent_to_add_from_porcelain(porcelain.view_of())
     }
     fn add_intent(_dir: str, _files: [str]) fails { Error } {}
+    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { false }
 }

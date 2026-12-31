@@ -5,6 +5,8 @@ test "embedded skill is concise, frontmattered, and references core ops workflow
     assert EMBEDDED_SKILL_MD.contains("ops status --json")
     assert EMBEDDED_SKILL_MD.contains("ops recall --repo")
     assert EMBEDDED_SKILL_MD.contains("ops learn")
+    assert EMBEDDED_SKILL_MD.contains("ops memory confirm")
+    assert EMBEDDED_SKILL_MD.contains("different model")
     assert EMBEDDED_SKILL_MD.contains("ops tree-hash")
     assert EMBEDDED_SKILL_MD.contains("sap sw")
     let line_count = EMBEDDED_SKILL_MD.lines().len()

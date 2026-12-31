@@ -6,6 +6,8 @@ pub const REVIEWER_CONTRACT: str = """
 You are performing a **strictly read-only** adversarial code review.
 - **Do NOT edit, create, or delete any files** in the working tree (a Blake3 tree-hash check will verify this).
 - Attack the diff against the task's acceptance criteria, edge cases, error paths, and invariants.
+- **Audit test substance:** for each acceptance criterion, verify that tests actually exercise and assert the intended behavior (flag missing, weak, or tautological tests).
+- **Ground every finding in code:** every `🚨 Blocker` and `⚠️ Concern` must cite exact `file:line` (or symbol) evidence from code you actually inspected. Do not speculate.
 - Classify every finding with one of these four markers:
   - `🚨 Blocker` — criteria violation, bug, security issue, or broken invariant that must be fixed.
   - `⚠️ Concern` — regression risk, missing error path, or weak test that should be addressed or justified.
@@ -20,7 +22,7 @@ pub fn render_task_brief(
     task: TaskState,
     changed_files: [str],
     untracked_files: [str],
-    review_lessons: [Lesson],
+    review_lessons: [EvaluatedLesson],
     include_reviewer_contract: bool,
 ) -> str {
     let out = ""
@@ -31,6 +33,7 @@ pub fn render_task_brief(
     out.push("## Task #${task.id}: ${task.title}\n\n")
     out.push("- **Mission:** `${state.id}` — ${state.objective}\n")
     out.push("- **Worktree:** `${state.worktree}` (branch `${state.branch}`, base `${state.base_commit}`)\n")
+    out.push("- **Diff scope:** `git diff HEAD` (plus untracked files below)\n")
     out.push("- **Risk:** `${risk_label(task.risk)}` | **Reworks used:** ${task.reworks_used}/${task.max_reworks}\n\n")
 
     out.push("### Acceptance Criteria (Verbatim)\n")
@@ -62,7 +65,7 @@ pub fn render_final_brief(
     state: MissionState,
     changed_files: [str],
     untracked_files: [str],
-    review_lessons: [Lesson],
+    review_lessons: [EvaluatedLesson],
     include_reviewer_contract: bool,
 ) -> str {
     let out = ""
@@ -73,11 +76,19 @@ pub fn render_final_brief(
     out.push("## Final Mission Review: ${state.id}\n\n")
     out.push("- **Objective:** ${state.objective}\n")
     out.push("- **Worktree:** `${state.worktree}` (branch `${state.branch}`, base `${state.base_commit}`)\n")
+    out.push("- **Diff scope:** `git diff ${state.base_commit}` (all task checkpoints + any uncommitted final rework)\n")
     out.push("- **Final review reworks used:** ${state.final_review.reworks_used}/${state.final_review.max_reworks}\n\n")
 
     out.push("### Tasks & Verdicts\n")
     for t in state.tasks {
-        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (risk: `${risk_label(t.risk)}`, reworks: ${t.reworks_used}/${t.max_reworks})\n")
+        let extra = ""
+        if t.checkpoint_commit is .Some(sha) {
+            extra.push(", checkpoint: `${short_commit_sha(sha)}`")
+        }
+        if t.parked_stash is .Some(stash_ref) {
+            extra.push(", stash: `${stash_ref}`")
+        }
+        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (risk: `${risk_label(t.risk)}`, reworks: ${t.reworks_used}/${t.max_reworks}${extra})\n")
         for c in t.criteria {
             out.push("  - Criterion: ${c}\n")
         }
@@ -142,7 +153,11 @@ pub fn render_debrief_md(
     let parked: Vec<TaskState> = []
     let candidate_lessons: Vec<str> = []
     for t in state.tasks {
-        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (reworks: ${t.reworks_used}/${t.max_reworks})\n")
+        let cp = match t.checkpoint_commit {
+            .Some(sha) => ", commit `${short_commit_sha(sha)}`",
+            .None => "",
+        }
+        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (reworks: ${t.reworks_used}/${t.max_reworks}${cp})\n")
         for n in t.notes {
             out.push("  - Note: ${n}\n")
         }
@@ -161,7 +176,11 @@ pub fn render_debrief_md(
         out.push("## Parked Tasks\n\n")
         for t in parked {
             let note = if t.notes.is_empty() { "no note recorded" } else { std.text.join(t.notes, "; ") }
-            out.push("- **#${t.id} ${t.title}**: ${note}\n")
+            let stash_hint = match t.parked_stash {
+                .Some(ref_sha) => " (stashed: `git stash apply ${ref_sha}`)",
+                .None => "",
+            }
+            out.push("- **#${t.id} ${t.title}**: ${note}${stash_hint}\n")
         }
         out.push("\n")
     }
@@ -188,6 +207,15 @@ pub fn render_debrief_md(
             out.push("- ${c}\n")
         }
         out.push("\n")
+    }
+
+    if state.last_checkpoint_commit is .Some(head) {
+        if head != state.base_commit {
+            out.push("## Review & Commit\n\n")
+            out.push("- Checkpoint log: `git log --oneline ${state.base_commit}..HEAD`\n")
+            out.push("- Full mission diff: `git diff ${state.base_commit}..HEAD`\n")
+            out.push("- Flatten checkpoints to craft your own commits: `git reset --soft ${state.base_commit}`\n\n")
+        }
     }
 
     out
@@ -222,14 +250,23 @@ priv fn push_gate_runs(mut out: str, heading: str, runs: [GateRun]) {
     out.push("\n")
 }
 
-priv fn push_review_lessons(mut out: str, lessons: [Lesson]) {
+priv fn push_review_lessons(mut out: str, lessons: [EvaluatedLesson]) {
     if lessons.is_empty() {
         return
     }
     out.push("### Known Repo Gotchas & Review Patterns\n")
-    for l in lessons {
+    for item in lessons {
+        let l = item.lesson
         let kind = lesson_kind_label(l.kind)
-        out.push("- [${kind}] ${l.summary}")
+        let tag = match item.freshness {
+            .Fresh => "",
+            .Unverified => match item.freshness_note {
+                .Some(n) => " [UNVERIFIED: ${n}]",
+                .None => " [UNVERIFIED]",
+            },
+            .StalePathMissing => " [STALE: path missing]",
+        }
+        out.push("- [${l.id} | ${kind}]${tag} ${l.summary}")
         if l.detail is .Some(d) {
             if !d.trim().is_empty() {
                 out.push(" — ${d.trim()}")

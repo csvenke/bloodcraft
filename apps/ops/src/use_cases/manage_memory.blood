@@ -33,12 +33,16 @@ pub fn record_lesson(
     let kind = parse_lesson_kind(options.kind)?
     let now = Host.now_rfc3339()
 
-    let source_mission: Option<str> = match try Git.toplevel(cwd) {
-        .Ok(wt) => match MissionStore.find_active_for_worktree(wt)? {
+    let toplevel: Option<str> = match try Git.toplevel(cwd) {
+        .Ok(wt) => .Some(normalize_dir_path(wt)),
+        .Err(_) => .None,
+    }
+    let source_mission: Option<str> = match toplevel {
+        .Some(wt) => match MissionStore.find_active_for_worktree(wt)? {
             .Some(m) => .Some(m.state.id),
             .None => .None,
         },
-        .Err(_) => .None,
+        .None => .None,
     }
 
     if options.global {
@@ -54,6 +58,7 @@ pub fn record_lesson(
                 tags: options.tags.clone(),
                 source_mission,
                 supersedes: options.supersedes.clone(),
+                verified_at_commit: .None,
                 now,
             },
         )?
@@ -63,6 +68,13 @@ pub fn record_lesson(
 
     let .Some(repo) = resolve_current_repo(cwd) else {
         fail .NotInRepo
+    }
+    let head_commit: Option<str> = match toplevel {
+        .Some(wt) => match try Git.head_commit(wt) {
+            .Ok(sha) => .Some(sha),
+            .Err(_) => .None,
+        },
+        .None => .None,
     }
     let mem = MissionStore.load_repo_memory(repo)?
     let created = append_lesson(
@@ -76,6 +88,7 @@ pub fn record_lesson(
             tags: options.tags.clone(),
             source_mission,
             supersedes: options.supersedes.clone(),
+            verified_at_commit: head_commit,
             now,
         },
     )?
@@ -86,54 +99,160 @@ pub fn record_lesson(
 pub fn recall_memory(
     cwd: str,
     options: RecallOptions,
-) -> RecallResult needs { MissionStore, Git, Sap } fails { Error } {
+) -> RecallResult needs { MissionStore, Host, Git, Sap } fails { Error } {
     let current_repo = resolve_current_repo(cwd)
+    let worktree: Option<str> = match try Git.toplevel(cwd) {
+        .Ok(wt) => .Some(normalize_dir_path(wt)),
+        .Err(_) => .None,
+    }
+    let now = Host.now_rfc3339()
+
     let global_mem = if options.repo_only { GlobalMemory {} } else { MissionStore.load_global_memory()? }
     let repo_mem = match current_repo {
         .Some(r) => MissionStore.load_repo_memory(r)?,
         .None => RepoMemory { repo: "" },
     }
 
-    let lessons = rank_lessons(
-        repo_mem.lessons.view_of(),
-        global_mem.lessons.view_of(),
+    let eval_repo = evaluate_lessons_for_worktree(repo_mem.lessons.view_of(), worktree, now)?
+    let eval_global = evaluate_lessons_for_worktree(global_mem.lessons.view_of(), .None, now)?
+
+    let lessons = rank_evaluated_lessons(
+        eval_repo.view_of(),
+        eval_global.view_of(),
         options.query,
         options.paths.view_of(),
         options.limit,
     )
+
+    let warnings: Vec<str> = []
+    let active_repo_count = count_active_lessons(repo_mem.lessons.view_of())
+    if active_repo_count > REPO_LESSON_SOFT_CAP {
+        warnings.push(
+            "repo has ${active_repo_count} active lessons (soft cap ${REPO_LESSON_SOFT_CAP}); promote permanent rules to code/AGENTS.md and prune with `ops memory forget <id>`",
+        )
+    }
+
     RecallResult {
         repo: current_repo,
         lessons,
         gate_stats: repo_mem.gate_stats,
         path_hotspots: repo_mem.path_hotspots,
+        warnings,
     }
 }
 
 pub fn list_memory(
     cwd: str,
     options: MemoryListOptions,
-) -> Vec<Lesson> needs { MissionStore, Git, Sap } fails { Error } {
-    let out_lessons: Vec<Lesson> = []
+) -> Vec<EvaluatedLesson> needs { MissionStore, Host, Git, Sap } fails { Error } {
+    let out_lessons: Vec<EvaluatedLesson> = []
+    let now = Host.now_rfc3339()
+    let worktree: Option<str> = match try Git.toplevel(cwd) {
+        .Ok(wt) => .Some(normalize_dir_path(wt)),
+        .Err(_) => .None,
+    }
 
     if !options.global_only {
         if resolve_current_repo(cwd) is .Some(repo) {
             let repo_mem = MissionStore.load_repo_memory(repo)?
+            let filtered: Vec<Lesson> = []
             for l in repo_mem.lessons {
                 if options.include_all || (l.status is .Active) {
-                    out_lessons.push(l.clone())
+                    filtered.push(l.clone())
                 }
+            }
+            for item in evaluate_lessons_for_worktree(filtered.view_of(), worktree, now)? {
+                out_lessons.push(item.clone())
             }
         }
     }
     if !options.repo_only {
         let global_mem = MissionStore.load_global_memory()?
+        let filtered: Vec<Lesson> = []
         for l in global_mem.lessons {
             if options.include_all || (l.status is .Active) {
-                out_lessons.push(l.clone())
+                filtered.push(l.clone())
             }
+        }
+        for item in evaluate_lessons_for_worktree(filtered.view_of(), .None, now)? {
+            out_lessons.push(item.clone())
         }
     }
     out_lessons
+}
+
+pub fn confirm_memory_lesson(
+    cwd: str,
+    id: str,
+) -> ConfirmOutcome needs { MissionStore, Host, Git, Sap } fails { Error } {
+    let now = Host.now_rfc3339()
+    let head_commit: Option<str> = match try Git.toplevel(cwd) {
+        .Ok(wt) => match try Git.head_commit(normalize_dir_path(wt)) {
+            .Ok(sha) => .Some(sha),
+            .Err(_) => .None,
+        },
+        .Err(_) => .None,
+    }
+
+    if resolve_current_repo(cwd) is .Some(repo) {
+        let repo_mem = MissionStore.load_repo_memory(repo)?
+        if confirm_lesson(mut repo_mem.lessons, id, head_commit, now)? is .Some(updated) {
+            MissionStore.save_repo_memory(repo_mem)?
+            return ConfirmOutcome {
+                confirmed: updated.id,
+                verified_at_commit: updated.verified_at_commit,
+                verified_at: now,
+            }
+        }
+    }
+
+    let global_mem = MissionStore.load_global_memory()?
+    if confirm_lesson(mut global_mem.lessons, id, .None, now)? is .Some(updated) {
+        MissionStore.save_global_memory(global_mem)?
+        return ConfirmOutcome {
+            confirmed: updated.id,
+            verified_at_commit: .None,
+            verified_at: now,
+        }
+    }
+
+    fail .MemoryNotFound { id: id.clone() }
+}
+
+pub fn evaluate_lessons_for_worktree(
+    lessons: [Lesson],
+    worktree: Option<str>,
+    now: str,
+) -> Vec<EvaluatedLesson> needs { Host, Git } fails { Error } {
+    let out: Vec<EvaluatedLesson> = []
+    for l in lessons {
+        if !(l.status is .Active) {
+            out.push(EvaluatedLesson { lesson: l.clone(), freshness: .Fresh, freshness_note: .None })
+            continue
+        }
+        if !l.paths.is_empty() {
+            if worktree is .Some(wt) {
+                let existing = 0u64
+                for p in l.paths {
+                    if Host.file_exists(std.path.join(wt, p)) {
+                        existing += 1u64
+                    }
+                }
+                let changed = if existing == l.paths.len() {
+                    match l.verified_at_commit {
+                        .Some(sha) => Git.paths_changed_since(wt, sha, l.paths.view_of())?,
+                        .None => false,
+                    }
+                } else {
+                    false
+                }
+                out.push(evaluate_lesson_freshness(l, existing, changed, now))
+                continue
+            }
+        }
+        out.push(evaluate_lesson_freshness(l, l.paths.len(), false, now))
+    }
+    out
 }
 
 pub fn forget_lesson(cwd: str, id: str) -> ForgetOutcome needs { MissionStore, Git, Sap } fails { Error } {

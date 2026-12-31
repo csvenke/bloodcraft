@@ -45,6 +45,9 @@ test "cli.parse_spec parses all ops subcommands and flags" {
 
     let mem = cli.parse_spec<Cli>(ops_spec(), ["memory", "forget", "mem-123", "--json"])?
     assert mem is .Memory { action: "forget", id: .Some("mem-123"), json: true, .. }
+
+    let confirm = cli.parse_spec<Cli>(ops_spec(), ["memory", "confirm", "mem-456", "--json"])?
+    assert confirm is .Memory { action: "confirm", id: .Some("mem-456"), json: true, .. }
 }
 
 test "error_code, error_hint, format_error, and to_json_error format CLI errors accurately" {

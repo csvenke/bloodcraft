@@ -100,6 +100,10 @@ pub struct TaskState {
     pub findings: Vec<str> = [],
     @std.Json(omit_empty)
     pub last_gate_run: Vec<GateRun> = [],
+    @std.Json(omit_empty)
+    pub checkpoint_commit: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub parked_stash: Option<str> = .None,
 }
 
 @derive(std.Json, Eq, Show)
@@ -136,6 +140,8 @@ pub struct MissionState {
     pub worktree_managed: bool,
     pub branch: str,
     pub base_commit: str,
+    @std.Json(omit_empty)
+    pub last_checkpoint_commit: Option<str> = .None,
     @std.Json(omit_empty)
     pub session_id: Option<str> = .None,
     pub status: MissionStatus,

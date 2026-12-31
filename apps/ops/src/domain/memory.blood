@@ -1,6 +1,8 @@
 namespace ops
 
 pub const MEMORY_SCHEMA_VERSION: u64 = 1u64
+pub const UNANCHORED_STALE_DAYS: i64 = 90
+pub const REPO_LESSON_SOFT_CAP: u64 = 25u64
 priv const MIN_SUGGESTED_TIMEOUT_SEC: u64 = 60u64
 
 @derive(std.Json, Copy, Eq, Show)
@@ -27,6 +29,14 @@ pub enum LessonStatus {
     Forgotten,
 }
 
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum LessonFreshness {
+    Fresh,
+    Unverified,
+    StalePathMissing,
+}
+
 @derive(std.Json, Eq, Show)
 @std.Json(rename_all: "snake_case")
 pub struct Lesson {
@@ -45,7 +55,20 @@ pub struct Lesson {
     pub status: LessonStatus = .Active,
     @std.Json(omit_empty)
     pub superseded_by: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub verified_at_commit: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub verified_at: Option<str> = .None,
     pub created_at: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct EvaluatedLesson {
+    pub lesson: Lesson,
+    pub freshness: LessonFreshness = .Fresh,
+    @std.Json(omit_empty)
+    pub freshness_note: Option<str> = .None,
 }
 
 @derive(std.Json, Eq, Show)
@@ -99,11 +122,13 @@ pub struct RecallResult {
     @std.Json(omit_empty)
     pub repo: Option<str> = .None,
     @std.Json(omit_empty)
-    pub lessons: Vec<Lesson> = [],
+    pub lessons: Vec<EvaluatedLesson> = [],
     @std.Json(omit_empty)
     pub gate_stats: Vec<GateStat> = [],
     @std.Json(omit_empty)
     pub path_hotspots: Vec<PathHotspot> = [],
+    @std.Json(omit_empty)
+    pub warnings: Vec<str> = [],
 }
 
 pub struct NewLessonInput {
@@ -115,7 +140,24 @@ pub struct NewLessonInput {
     pub tags: Vec<str> = [],
     pub source_mission: Option<str> = .None,
     pub supersedes: Option<str> = .None,
+    pub verified_at_commit: Option<str> = .None,
     pub now: str,
+}
+
+pub fn lesson_freshness_label(freshness: LessonFreshness) -> str {
+    match freshness {
+        .Fresh => "fresh",
+        .Unverified => "unverified",
+        .StalePathMissing => "stale_path_missing",
+    }
+}
+
+pub fn short_commit_sha(sha: str) -> str {
+    let trimmed = sha.trim()
+    if trimmed.len() > 8u64 {
+        return trimmed[0..8u64].clone()
+    }
+    trimmed
 }
 
 pub fn lesson_kind_label(kind: LessonKind) -> str {
@@ -260,6 +302,8 @@ pub fn append_lesson(
         source_mission: input.source_mission.clone(),
         status: .Active,
         superseded_by: .None,
+        verified_at_commit: input.verified_at_commit.clone(),
+        verified_at: .Some(input.now.clone()),
         created_at: input.now.clone(),
     }
     lessons.push(lesson.clone())
@@ -276,6 +320,93 @@ pub fn mark_lesson_forgotten(mut lessons: Vec<Lesson>, id: str) -> bool {
     false
 }
 
+pub fn confirm_lesson(
+    mut lessons: Vec<Lesson>,
+    id: str,
+    head_commit: Option<str>,
+    now: str,
+) -> Option<Lesson> fails { Error } {
+    for i in 0..lessons.len() {
+        if lessons[i].id == id {
+            if !(lessons[i].status is .Active) {
+                fail .InvalidArgument {
+                    detail: "cannot confirm non-active lesson ${id}",
+                }
+            }
+            lessons[i].verified_at = .Some(now.clone())
+            if lessons[i].scope is .Repo {
+                lessons[i].verified_at_commit = head_commit.clone()
+            }
+            return .Some(lessons[i].clone())
+        }
+    }
+    .None
+}
+
+pub fn evaluate_lesson_freshness(
+    lesson: Lesson,
+    existing_paths: u64,
+    paths_changed: bool,
+    now_rfc3339: str,
+) -> EvaluatedLesson {
+    if !(lesson.status is .Active) {
+        return EvaluatedLesson { lesson: lesson.clone(), freshness: .Fresh, freshness_note: .None }
+    }
+    if !lesson.paths.is_empty() {
+        if existing_paths == 0u64 {
+            return EvaluatedLesson {
+                lesson: lesson.clone(),
+                freshness: .StalePathMissing,
+                freshness_note: .Some("anchored path(s) no longer exist"),
+            }
+        }
+        if existing_paths < lesson.paths.len() {
+            return EvaluatedLesson {
+                lesson: lesson.clone(),
+                freshness: .Unverified,
+                freshness_note: .Some("some anchored paths no longer exist"),
+            }
+        }
+        let .Some(sha) = lesson.verified_at_commit else {
+            return EvaluatedLesson {
+                lesson: lesson.clone(),
+                freshness: .Unverified,
+                freshness_note: .Some("no verified commit recorded"),
+            }
+        }
+        if paths_changed {
+            return EvaluatedLesson {
+                lesson: lesson.clone(),
+                freshness: .Unverified,
+                freshness_note: .Some("path modified since ${short_commit_sha(sha)}"),
+            }
+        }
+        return EvaluatedLesson { lesson: lesson.clone(), freshness: .Fresh, freshness_note: .None }
+    }
+
+    let ref_ts = lesson.verified_at ?? lesson.created_at.clone()
+    if days_between_rfc3339(ref_ts, now_rfc3339) is .Some(days) {
+        if days > UNANCHORED_STALE_DAYS {
+            return EvaluatedLesson {
+                lesson: lesson.clone(),
+                freshness: .Unverified,
+                freshness_note: .Some("unconfirmed for >${UNANCHORED_STALE_DAYS} days"),
+            }
+        }
+    }
+    EvaluatedLesson { lesson: lesson.clone(), freshness: .Fresh, freshness_note: .None }
+}
+
+pub fn count_active_lessons(lessons: [Lesson]) -> u64 {
+    let count = 0u64
+    for l in lessons {
+        if l.status is .Active {
+            count += 1u64
+        }
+    }
+    count
+}
+
 pub fn path_matches(lesson_path: str, query_path: str) -> bool {
     let lp = trim_trailing_slash(lesson_path)
     let qp = trim_trailing_slash(query_path)
@@ -285,13 +416,13 @@ pub fn path_matches(lesson_path: str, query_path: str) -> bool {
     prefix_matches_boundary(lp, qp) || prefix_matches_boundary(qp, lp)
 }
 
-pub fn rank_lessons(
-    repo_lessons: [Lesson],
-    global_lessons: [Lesson],
+pub fn rank_evaluated_lessons(
+    repo_lessons: [EvaluatedLesson],
+    global_lessons: [EvaluatedLesson],
     query: Option<str>,
     query_paths: [str],
     limit: u64,
-) -> Vec<Lesson> {
+) -> Vec<EvaluatedLesson> {
     let tokens: Vec<str> = match query {
         .Some(q) => tokenize_lower(q),
         .None => [],
@@ -309,43 +440,44 @@ pub fn rank_lessons(
         if a.score < b.score {
             return .Greater
         }
-        if a.lesson.created_at > b.lesson.created_at {
+        if a.item.lesson.created_at > b.item.lesson.created_at {
             return .Less
         }
-        if a.lesson.created_at < b.lesson.created_at {
+        if a.item.lesson.created_at < b.item.lesson.created_at {
             return .Greater
         }
-        if a.lesson.id < b.lesson.id {
+        if a.item.lesson.id < b.item.lesson.id {
             return .Less
         }
-        if a.lesson.id > b.lesson.id {
+        if a.item.lesson.id > b.item.lesson.id {
             return .Greater
         }
         .Equal
     }
 
-    let out: Vec<Lesson> = []
+    let out: Vec<EvaluatedLesson> = []
     let cap = if limit == 0u64 { 8u64 } else { limit }
-    for item in scored {
+    for entry in scored {
         if out.len() >= cap {
             break
         }
-        out.push(item.lesson.clone())
+        out.push(entry.item.clone())
     }
     out
 }
 
 /// Selects high-signal `Gotcha` and `ReviewPattern` lessons relevant to `changed_files`
-/// for automatic injection into `ops brief --reviewer`.
+/// for automatic injection into `ops brief --reviewer`, excluding lessons whose anchored
+/// paths no longer exist in the repository.
 pub fn select_review_lessons(
-    repo_lessons: [Lesson],
-    global_lessons: [Lesson],
+    repo_lessons: [EvaluatedLesson],
+    global_lessons: [EvaluatedLesson],
     changed_files: [str],
     limit: u64,
-) -> Vec<Lesson> {
+) -> Vec<EvaluatedLesson> {
     let candidates_repo = filter_review_candidates(repo_lessons)
     let candidates_global = filter_review_candidates(global_lessons)
-    rank_lessons(
+    rank_evaluated_lessons(
         candidates_repo.view_of(),
         candidates_global.view_of(),
         .None,
@@ -357,14 +489,18 @@ pub fn select_review_lessons(
 @derive(Eq, Show)
 priv struct ScoredLesson {
     pub score: u64,
-    pub lesson: Lesson,
+    pub item: EvaluatedLesson,
 }
 
-priv fn filter_review_candidates(lessons: [Lesson]) -> Vec<Lesson> {
-    let out: Vec<Lesson> = []
-    for l in lessons {
-        if (l.status is .Active) && (l.kind is .Gotcha || l.kind is .ReviewPattern) {
-            out.push(l.clone())
+priv fn filter_review_candidates(lessons: [EvaluatedLesson]) -> Vec<EvaluatedLesson> {
+    let out: Vec<EvaluatedLesson> = []
+    for item in lessons {
+        let l = item.lesson
+        if (l.status is .Active)
+            && (l.kind is .Gotcha || l.kind is .ReviewPattern)
+            && !(item.freshness is .StalePathMissing)
+        {
+            out.push(item.clone())
         }
     }
     out
@@ -372,20 +508,37 @@ priv fn filter_review_candidates(lessons: [Lesson]) -> Vec<Lesson> {
 
 priv fn collect_scored_lessons(
     mut scored: Vec<ScoredLesson>,
-    lessons: [Lesson],
+    lessons: [EvaluatedLesson],
     tokens: [str],
     query_paths: [str],
     has_filter: bool,
 ) {
-    for l in lessons {
-        if !(l.status is .Active) {
+    for item in lessons {
+        if !(item.lesson.status is .Active) {
             continue
         }
-        let (s, matched) = score_lesson(l, tokens, query_paths, true)
+        let (base_score, matched) = score_lesson(item.lesson, tokens, query_paths, true)
+        let freshness_bonus = match item.freshness {
+            .Fresh => 5u64,
+            .Unverified => 1u64,
+            .StalePathMissing => 0u64,
+        }
         if !has_filter || matched {
-            scored.push(ScoredLesson { score: s, lesson: l.clone() })
+            scored.push(ScoredLesson { score: base_score + freshness_bonus, item: item.clone() })
         }
     }
+}
+
+priv fn days_between_rfc3339(earlier: str, later: str) -> Option<i64> {
+    let t_early = try { std.time.parse_rfc3339(earlier.trim())? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    let t_late = try { std.time.parse_rfc3339(later.trim())? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    let d_early = std.time.days_from_civil(std.time.utc(t_early).date)
+    let d_late = std.time.days_from_civil(std.time.utc(t_late).date)
+    .Some(d_late - d_early)
 }
 
 priv fn supersede_lesson(mut lessons: Vec<Lesson>, old_id: str, new_id: str) fails { Error } {

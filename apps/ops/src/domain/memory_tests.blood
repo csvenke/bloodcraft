@@ -29,7 +29,7 @@ test "record_mission_telemetry aggregates gate stats and path hotspots" {
         "2026-12-31T10:00:00Z",
     )?
     apply_task_rework(mut state, 1u64, .Some("fix"), [], "2026-12-31T10:01:00Z")?
-    apply_task_park(mut state, 2u64, .Some("blocked"), [], "2026-12-31T10:02:00Z")?
+    apply_task_park(mut state, 2u64, .Some("blocked"), [], .None, "2026-12-31T10:02:00Z")?
 
     let mem = RepoMemory { repo: "/repos/app" }
     record_mission_telemetry(mut mem, state, "2026-12-31T10:05:00Z")
@@ -45,4 +45,61 @@ test "record_mission_telemetry aggregates gate stats and path hotspots" {
     assert mem.path_hotspots[0].path == "src/"
     assert mem.path_hotspots[0].reworks == 1u64
     assert mem.path_hotspots[0].parks == 1u64
+}
+
+test "evaluate_lesson_freshness, confirm_lesson, and select_review_lessons handle staleness" {
+    let lessons: Vec<Lesson> = []
+    let anchored = append_lesson(
+        mut lessons,
+        NewLessonInput {
+            scope: .Repo,
+            kind: .Gotcha,
+            summary: "Check lock order",
+            paths: ["src/a.blood"],
+            verified_at_commit: .Some("1111aaaa9999"),
+            now: "2026-01-01T00:00:00Z",
+        },
+    )?
+    let unanchored = append_lesson(
+        mut lessons,
+        NewLessonInput {
+            scope: .Global,
+            kind: .ReviewPattern,
+            summary: "Always check error paths",
+            now: "2026-01-01T00:00:00Z",
+        },
+    )?
+
+    let fresh = evaluate_lesson_freshness(anchored, 1u64, false, "2026-01-10T00:00:00Z")
+    assert fresh.freshness == .Fresh
+
+    let drifted = evaluate_lesson_freshness(anchored, 1u64, true, "2026-01-10T00:00:00Z")
+    assert drifted.freshness == .Unverified
+    assert drifted.freshness_note is .Some(n) && n.contains("1111aaaa")
+
+    let missing = evaluate_lesson_freshness(anchored, 0u64, false, "2026-01-10T00:00:00Z")
+    assert missing.freshness == .StalePathMissing
+
+    let old_global = evaluate_lesson_freshness(unanchored, 0u64, false, "2026-06-01T00:00:00Z")
+    assert old_global.freshness == .Unverified
+
+    // Missing-path lessons are excluded from reviewer injection; unverified remain eligible.
+    let selected = select_review_lessons(
+        [missing, drifted],
+        [old_global],
+        ["src/a.blood"],
+        5u64,
+    )
+    assert selected.len() == 1
+    assert selected[0].freshness == .Unverified
+
+    let confirmed = confirm_lesson(
+        mut lessons,
+        anchored.id,
+        .Some("2222bbbb8888"),
+        "2026-06-01T00:00:00Z",
+    )?
+    assert confirmed is .Some(updated)
+        && updated.verified_at_commit == .Some("2222bbbb8888")
+        && updated.verified_at == .Some("2026-06-01T00:00:00Z")
 }

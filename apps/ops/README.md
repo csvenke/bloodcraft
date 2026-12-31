@@ -35,12 +35,12 @@ All any AI coding harness needs is `ops` on `PATH` and its installed `SKILL.md`.
 | `ops status --json` | Single source of truth after context compaction (phase, next task, budgets, guardrails) |
 | `ops gate baseline\|run\|final --json` | Run verification gates with process-group timeouts and baseline diffing |
 | `ops tree-hash --save\|--verify <label>` | Verify read-only reviewers did not mutate the working tree (Blake3 digest) |
-| `ops brief <N\|final> --reviewer` | Emit deterministic review packet with read-only review contract and matching repo lessons |
-| `ops task <N\|final> verify\|park\|rework` | Record verdicts and enforce the 1-rework budget |
+| `ops brief <N\|final> --reviewer` | Emit deterministic review packet (task diff vs `HEAD` or full `base..HEAD` diff) with read-only review contract and fresh repo lessons |
+| `ops task <N\|final> verify\|park\|rework` | Record verdicts, auto-commit checkpoints on `verify`, stash unfinished edits on `park`, and enforce the 1-rework budget |
 | `ops abort [--reason <text>]` | Cancel mission and snapshot state without touching the working tree |
-| `ops close --status completed\|stopped` | Verify final gates, render ground-truth `debrief.md`, and update repo gate/hotspot telemetry |
-| `ops learn --kind ... --summary ...` | Record curated repo or global lessons (`gotcha`, `review_pattern`, `decision`, `convention`) |
-| `ops memory list\|forget <id>` | List stored repo/global lessons (`--repo`, `--global`, `--all`, `--json`) or mark a lesson forgotten |
+| `ops close --status completed\|stopped` | Verify final gates, commit any final rework, render ground-truth `debrief.md`, and update repo gate/hotspot telemetry |
+| `ops learn --kind ... --summary ...` | Record curated repo or global lessons (`gotcha`, `review_pattern`, `decision`, `convention`) anchored to `HEAD` |
+| `ops memory list\|confirm\|forget <id>` | List stored lessons with freshness status, confirm a re-verified lesson at `HEAD`, or mark a lesson forgotten |
 | `ops list` / `ops show` / `ops logs` | Inspect past missions and captured gate logs (with interactive fuzzy picker) |
 
 ## State & Memory Layout

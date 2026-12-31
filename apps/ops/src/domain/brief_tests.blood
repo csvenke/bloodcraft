@@ -2,17 +2,21 @@ namespace ops
 
 test "render_task_brief includes verbatim criteria, git files, gates, reviewer contract, and lessons" {
     let state = make_running_state(true)
-    let lesson = Lesson {
-        id: "mem-1",
-        scope: .Repo,
-        kind: .Gotcha,
-        summary: "Stage new files with git add -N",
-        paths: ["src/a.blood"],
-        created_at: "2026-12-31T10:00:00Z",
+    let lesson = EvaluatedLesson {
+        lesson: Lesson {
+            id: "mem-1",
+            scope: .Repo,
+            kind: .Gotcha,
+            summary: "Stage new files with git add -N",
+            paths: ["src/a.blood"],
+            created_at: "2026-12-31T10:00:00Z",
+        },
+        freshness: .Unverified,
+        freshness_note: .Some("path modified since 1111aaaa"),
     }
     let changed: Vec<str> = ["src/a.blood"]
     let untracked: Vec<str> = ["src/new.blood"]
-    let lessons: Vec<Lesson> = [lesson]
+    let lessons: Vec<EvaluatedLesson> = [lesson]
 
     let with_contract = render_task_brief(
         state,
@@ -23,12 +27,15 @@ test "render_task_brief includes verbatim criteria, git files, gates, reviewer c
         true,
     )
     assert with_contract.contains("Read-Only Adversarial Review Contract")
+    assert with_contract.contains("Audit test substance")
+    assert with_contract.contains("file:line")
     assert with_contract.contains("Merge verdict: BLOCK")
+    assert with_contract.contains("`git diff HEAD`")
     assert with_contract.contains("## Task #1: First task")
     assert with_contract.contains("- Works")
     assert with_contract.contains("`src/a.blood`")
     assert with_contract.contains("`src/new.blood`")
-    assert with_contract.contains("[gotcha] Stage new files with git add -N")
+    assert with_contract.contains("[mem-1 | gotcha] [UNVERIFIED: path modified since 1111aaaa] Stage new files with git add -N")
 
     let plain = render_task_brief(
         state,
@@ -41,7 +48,7 @@ test "render_task_brief includes verbatim criteria, git files, gates, reviewer c
     assert !plain.contains("Read-Only Adversarial Review Contract")
 }
 
-test "render_debrief_md includes verdicts, parked tasks, baseline failures, intent-to-add, and sap sw hint" {
+test "render_debrief_md includes verdicts, parked stash, checkpoint review hints, and sap sw hint" {
     let state = make_running_state(true)
     record_baseline(
         mut state,
@@ -49,8 +56,8 @@ test "render_debrief_md includes verdicts, parked tasks, baseline failures, inte
         "2026-12-31T10:01:00Z",
     )?
     apply_task_rework(mut state, 1u64, .Some("fixed edge case"), ["missing null check"], "2026-12-31T10:02:00Z")?
-    apply_task_verify(mut state, 1u64, .Some("verified"), [], "2026-12-31T10:03:00Z")?
-    apply_task_park(mut state, 2u64, .Some("deferred"), [], "2026-12-31T10:04:00Z")?
+    apply_task_verify(mut state, 1u64, .Some("verified"), [], .Some("cccc33339999"), "2026-12-31T10:03:00Z")?
+    apply_task_park(mut state, 2u64, .Some("deferred"), [], .Some("beef1234"), "2026-12-31T10:04:00Z")?
     record_final_gates(
         mut state,
         [gate_run("lint", .Passed), gate_run("test", .PreExistingFailure)],
@@ -67,10 +74,14 @@ test "render_debrief_md includes verdicts, parked tasks, baseline failures, inte
     )
     assert debrief.contains("`sap sw demo`")
     assert debrief.contains("Shipped cleanly.")
+    assert debrief.contains("commit `cccc3333`")
     assert debrief.contains("## Parked Tasks")
+    assert debrief.contains("git stash apply beef1234")
     assert debrief.contains("Pre-existing Baseline Failures")
     assert debrief.contains("Intent-to-Add Files")
     assert debrief.contains("`src/added.blood`")
     assert debrief.contains("Candidate Lessons")
     assert debrief.contains("missing null check")
+    assert debrief.contains("## Review & Commit")
+    assert debrief.contains("`git reset --soft aaaa1111`")
 }
