@@ -78,7 +78,7 @@ pub fn record_task_action(
     let now = Host.now_rfc3339()
 
     let act = std.text.ascii_lower_str(action.trim())
-    let (reworks_used, max_reworks) = apply_target_action(
+    let (reworks_used, max_reworks, checkpoint_commit, parked_stash) = apply_target_action(
         mut state,
         target,
         act,
@@ -96,6 +96,8 @@ pub fn record_task_action(
         phase: mission_phase(state),
         reworks_used,
         max_reworks,
+        checkpoint_commit,
+        parked_stash,
     }
 }
 
@@ -103,13 +105,18 @@ pub fn build_brief(
     cwd: str,
     target: str,
     options: BriefOptions,
-) -> str needs { MissionStore, Git } fails { Error } {
+) -> str needs { MissionStore, Host, Git } fails { Error } {
     let wt = resolve_worktree_dir(cwd, options.worktree)?
     let stored = require_active_mission(wt)?
     let state = stored.state
     check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
 
-    let changed = Git.changed_files(state.worktree)?
+    let is_final = std.text.ascii_lower_str(target.trim()) == "final"
+    let changed = if is_final {
+        Git.changed_files_since(state.worktree, state.base_commit)?
+    } else {
+        Git.changed_files(state.worktree)?
+    }
     let untracked = Git.untracked_files(state.worktree)?
     let all_touched: Vec<str> = []
     for f in changed {
@@ -119,7 +126,12 @@ pub fn build_brief(
         all_touched.push(f.clone())
     }
 
-    let review_lessons = load_review_lessons(state.repo, all_touched.view_of(), options.no_memory)?
+    let review_lessons = load_review_lessons(
+        state.repo,
+        state.worktree,
+        all_touched.view_of(),
+        options.no_memory,
+    )?
     render_brief_for_target(
         state,
         target,
@@ -174,6 +186,16 @@ pub fn close_mission(
     let now = Host.now_rfc3339()
     apply_close(mut state, target_status, now)?
 
+    let final_commit: Option<str> = if target_status is .Completed {
+        let committed = Git.commit_all(state.worktree, "chore(ops): ${state.slug} final rework")?
+        if committed is .Some(sha) {
+            record_final_checkpoint(mut state, sha, now)
+        }
+        committed
+    } else {
+        .None
+    }
+
     let ita = Git.intent_to_add_files(state.worktree)?
     let debrief = render_debrief_md(state, stored.dir, ita.view_of(), summary_extra)
     MissionStore.write_debrief(stored.dir, debrief)?
@@ -203,6 +225,7 @@ pub fn close_mission(
         worktree: state.worktree.clone(),
         worktree_managed: state.worktree_managed,
         sap_switch_hint: sap_hint,
+        final_commit,
         intent_to_add_files: ita,
         telemetry_warning,
     }
@@ -216,7 +239,7 @@ priv fn apply_target_action(
     note: Option<str>,
     move findings: Vec<str>,
     now: str,
-) -> (u64, u64) fails { Error } {
+) -> (u64, u64, Option<str>, Option<str>) needs { Git } fails { Error } {
     if std.text.ascii_lower_str(target.trim()) == "final" {
         if act != "rework" {
             fail .InvalidArgument {
@@ -224,7 +247,7 @@ priv fn apply_target_action(
             }
         }
         apply_final_rework(mut state, move findings, now)?
-        return (state.final_review.reworks_used, state.final_review.max_reworks)
+        return (state.final_review.reworks_used, state.final_review.max_reworks, .None, .None)
     }
 
     let task_id = try { std.num.parse_u64(target.trim())? } catch {
@@ -232,31 +255,53 @@ priv fn apply_target_action(
             detail: "invalid task id '${target}' (expected positive integer or 'final')",
         },
     }
+    ensure_running(state)?
+    let idx = find_task_index(state, task_id)?
+    let title = state.tasks[idx].title.clone()
+
+    let checkpoint_commit: Option<str> = .None
+    let parked_stash: Option<str> = .None
+
     match act {
-        "verify" => apply_task_verify(mut state, task_id, note, move findings, now)?,
-        "park" => apply_task_park(mut state, task_id, note, move findings, now)?,
+        "verify" => {
+            checkpoint_commit = Git.commit_all(
+                state.worktree,
+                "chore(ops): ${state.slug} task #${task_id} - ${title}",
+            )?
+            apply_task_verify(mut state, task_id, note, move findings, checkpoint_commit, now)?
+        },
+        "park" => {
+            parked_stash = Git.stash_all(
+                state.worktree,
+                "ops: ${state.id} parked task #${task_id}",
+            )?
+            apply_task_park(mut state, task_id, note, move findings, parked_stash, now)?
+        },
         "rework" => apply_task_rework(mut state, task_id, note, move findings, now)?,
         _ => fail .InvalidArgument {
             detail: "unknown task action '${raw_action}' (expected: verify, park, rework)",
         },
     }
-    let idx = find_task_index(state, task_id)?
-    (state.tasks[idx].reworks_used, state.tasks[idx].max_reworks)
+    (state.tasks[idx].reworks_used, state.tasks[idx].max_reworks, checkpoint_commit, parked_stash)
 }
 
 priv fn load_review_lessons(
     repo: str,
+    worktree: str,
     all_touched: [str],
     no_memory: bool,
-) -> Vec<Lesson> needs { MissionStore } fails { Error } {
+) -> Vec<EvaluatedLesson> needs { MissionStore, Host, Git } fails { Error } {
     if no_memory {
         return []
     }
+    let now = Host.now_rfc3339()
     let repo_mem = MissionStore.load_repo_memory(repo)?
     let global_mem = MissionStore.load_global_memory()?
+    let eval_repo = evaluate_lessons_for_worktree(repo_mem.lessons.view_of(), .Some(worktree.clone()), now)?
+    let eval_global = evaluate_lessons_for_worktree(global_mem.lessons.view_of(), .None, now)?
     select_review_lessons(
-        repo_mem.lessons.view_of(),
-        global_mem.lessons.view_of(),
+        eval_repo.view_of(),
+        eval_global.view_of(),
         all_touched,
         5u64,
     )
@@ -267,7 +312,7 @@ priv fn render_brief_for_target(
     target: str,
     changed: [str],
     untracked: [str],
-    review_lessons: [Lesson],
+    review_lessons: [EvaluatedLesson],
     reviewer: bool,
 ) -> str fails { Error } {
     if std.text.ascii_lower_str(target.trim()) == "final" {

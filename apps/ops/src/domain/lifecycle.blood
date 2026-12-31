@@ -188,11 +188,16 @@ pub fn apply_task_verify(
     task_id: u64,
     note: Option<str>,
     move findings: Vec<str>,
+    checkpoint_commit: Option<str>,
     now: str,
 ) fails { Error } {
     ensure_running(state)?
     let idx = find_task_index(state, task_id)?
     state.tasks[idx].status = .Verified
+    if checkpoint_commit is .Some(sha) {
+        state.tasks[idx].checkpoint_commit = .Some(sha.clone())
+        state.last_checkpoint_commit = .Some(sha.clone())
+    }
     append_note_and_findings(mut state.tasks[idx], note, move findings)
     state.updated_at = now.clone()
 }
@@ -202,11 +207,15 @@ pub fn apply_task_park(
     task_id: u64,
     note: Option<str>,
     move findings: Vec<str>,
+    parked_stash: Option<str>,
     now: str,
 ) fails { Error } {
     ensure_running(state)?
     let idx = find_task_index(state, task_id)?
     state.tasks[idx].status = .Parked
+    if parked_stash is .Some(stash_ref) {
+        state.tasks[idx].parked_stash = .Some(stash_ref.clone())
+    }
     append_note_and_findings(mut state.tasks[idx], note, move findings)
     state.updated_at = now.clone()
 }
@@ -324,14 +333,27 @@ pub fn has_blocking_gate_runs(runs: [GateRun]) -> Option<str> {
     .Some(std.text.join(failing, ", "))
 }
 
+pub fn record_final_checkpoint(mut state: MissionState, commit: str, now: str) {
+    state.last_checkpoint_commit = .Some(commit.clone())
+    state.updated_at = now.clone()
+}
+
+pub fn expected_head_commit(state: MissionState) -> str {
+    match state.last_checkpoint_commit {
+        .Some(sha) => sha.clone(),
+        .None => state.base_commit.clone(),
+    }
+}
+
 pub fn check_git_guardrails(
     state: MissionState,
     current_head: str,
     current_branch: str,
 ) fails { Error } {
-    if current_head != state.base_commit {
+    let expected_head = expected_head_commit(state)
+    if current_head != expected_head {
         fail .GitGuardrailViolated {
-            detail: "HEAD changed from ${state.base_commit} to ${current_head} (missions must not commit, rebase, or reset)",
+            detail: "HEAD changed from ${expected_head} to ${current_head} (only ops checkpoint commits may advance HEAD; do not commit, rebase, or reset)",
         }
     }
     if current_branch != state.branch {

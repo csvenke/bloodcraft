@@ -176,11 +176,11 @@ pub enum Cli {
         @cli.Command(help: "output recall packet as JSON")
         json: bool,
     },
-    /// Manage stored memory lessons (list | forget)
+    /// Manage stored memory lessons (list | confirm | forget)
     Memory {
-        @cli.Command(positional: true, value_name: "ACTION", help: "list or forget")
+        @cli.Command(positional: true, value_name: "ACTION", help: "list, confirm, or forget")
         action: str,
-        @cli.Command(positional: true, value_name: "ID", help: "lesson id (required for forget)")
+        @cli.Command(positional: true, value_name: "ID", help: "lesson id (required for confirm/forget)")
         id: Option<str>,
         @cli.Command(help: "show only current repo lessons")
         repo: bool,
@@ -422,6 +422,12 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
                     list_memory(cwd, MemoryListOptions { repo_only: repo, global_only: global, include_all: all })?,
                     json,
                 ),
+                "confirm" => {
+                    let .Some(target_id) = id else {
+                        fail .InvalidArgument { detail: "`ops memory confirm` requires <ID>" }
+                    }
+                    render_confirm_output(confirm_memory_lesson(cwd, target_id)?, json)
+                },
                 "forget" => {
                     let .Some(target_id) = id else {
                         fail .InvalidArgument { detail: "`ops memory forget` requires <ID>" }
@@ -429,7 +435,7 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
                     render_forget_output(forget_lesson(cwd, target_id)?, json)
                 },
                 other => fail .InvalidArgument {
-                    detail: "unknown memory action '${other}' (expected: list, forget)",
+                    detail: "unknown memory action '${other}' (expected: list, confirm, forget)",
                 },
             }
         },

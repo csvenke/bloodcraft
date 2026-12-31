@@ -96,7 +96,9 @@ test "end-to-end mission lifecycle: init, baseline, task gates, review tree-hash
                 RecallOptions { repo_only: true },
             )?
             assert recalled.lessons.len() == 1
-            assert recalled.lessons[0].summary == "Check retry cap boundary"
+            assert recalled.lessons[0].lesson.summary == "Check retry cap boundary"
+            assert recalled.lessons[0].lesson.verified_at_commit == .Some("1111aaaa")
+            assert recalled.lessons[0].freshness == .Fresh
             assert !recalled.gate_stats.is_empty()
 
             let listed = list_missions("/repos/app/demo-mission", true)?
@@ -104,6 +106,74 @@ test "end-to-end mission lifecycle: init, baseline, task gates, review tree-hash
             assert listed[0].slug == "add-retry"
             let shown = show_mission(.None)?
             assert shown.debrief_md is .Some(md) && md.contains("# Mission Debrief:")
+        }
+    }
+}
+
+test "checkpoint commits advance expected HEAD, park stashes edits, and confirm refreshes drifted lessons" {
+    let env = std.sys.EnvMap.from([("XDG_STATE_HOME", "/state"), ("HOME", "/home/tester")])?
+    provide {
+        std.sys.MemFs(),
+        std.sys.Clock.Fixed,
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env),
+        MissionStore.Live,
+        Host.Live,
+        TestSap(false, .None, ""),
+        TestRunner(false, false),
+        TestPicker,
+    } {
+        std.sys.Fs.make_dir_all("/repos/plain/src")?
+        std.sys.write_text("/repos/plain/src/a.blood", "fn a() {}")?
+        std.sys.write_text("/spec.json", sample_two_task_spec_json())?
+
+        provide {
+            TestGit("/repos/plain", "1111aaaa", "main", "main", true, [], [], []),
+        } {
+            let _ = init_mission("/repos/plain", InitMissionOptions { spec_path: "/spec.json" })?
+            let _ = run_gate_baseline("/repos/plain", GateOptions {})?
+        }
+
+        // Task 1 verify creates a checkpoint commit and advances expected HEAD.
+        let v1 = provide {
+            CommitTestGit("/repos/plain", "1111aaaa", "2222bbbb", .None, ["src/a.blood"], ["src/a.blood"], false)
+        } {
+            record_task_action("/repos/plain", .None, "1", "verify", .Some("done"), [])?
+        }
+        assert v1.checkpoint_commit == .Some("2222bbbb")
+
+        // Task 2 brief sees only Task 2 files; park stashes unfinished edits.
+        let park2 = provide {
+            CommitTestGit("/repos/plain", "2222bbbb", "2222bbbb", .Some("deadbeef"), ["src/b.blood"], ["src/a.blood", "src/b.blood"], false)
+        } {
+            let brief2 = build_brief("/repos/plain", "2", BriefOptions { reviewer: true })?
+            assert brief2.contains("`src/b.blood`")
+            assert !brief2.contains("`src/a.blood`")
+            record_task_action("/repos/plain", .None, "2", "park", .Some("blocked"), [])?
+        }
+        assert park2.parked_stash == .Some("deadbeef")
+
+        // Final brief sees cumulative changes since base_commit.
+        provide {
+            CommitTestGit("/repos/plain", "2222bbbb", "2222bbbb", .None, [], ["src/a.blood"], true)
+        } {
+            let final_brief = build_brief("/repos/plain", "final", BriefOptions { reviewer: true })?
+            assert final_brief.contains("`src/a.blood`")
+            assert final_brief.contains("`git diff 1111aaaa`")
+            assert final_brief.contains("checkpoint: `2222bbbb`")
+            assert final_brief.contains("stash: `deadbeef`")
+
+            let saved = record_lesson(
+                "/repos/plain",
+                LearnOptions { kind: "gotcha", summary: "Keep lock order", paths: ["src/a.blood"] },
+            )?
+            let drifted = recall_memory("/repos/plain", RecallOptions { repo_only: true })?
+            assert drifted.lessons.len() == 1
+            assert drifted.lessons[0].freshness == .Unverified
+
+            let confirmed = confirm_memory_lesson("/repos/plain", saved.id)?
+            assert confirmed.confirmed == saved.id
+            assert confirmed.verified_at_commit == .Some("2222bbbb")
         }
     }
 }
@@ -258,9 +328,13 @@ pub layer TestGit(
         out
     }
     fn changed_files(_dir: str) -> Vec<str> fails { Error } { changed.clone() }
+    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } { changed.clone() }
     fn untracked_files(_dir: str) -> Vec<str> fails { Error } { untracked.clone() }
     fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } { ita.clone() }
     fn add_intent(_dir: str, _files: [str]) fails { Error } {}
+    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { false }
 }
 
 pub layer TestSap(available: bool, sap_root: Option<str>, created_wt: str): Sap {
@@ -344,9 +418,57 @@ priv layer RejectingAddIntentGit(
         out
     }
     fn changed_files(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } { [] }
     fn untracked_files(_dir: str) -> Vec<str> fails { Error } { untracked.clone() }
     fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } { [] }
     fn add_intent(_dir: str, _files: [str]) fails { Error } {
         fail .CommandFailed { command: "git add -N", detail: "unexpected add_intent invocation" }
     }
+    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
+    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { false }
+}
+
+priv layer CommitTestGit(
+    toplevel_path: str,
+    head: str,
+    next_commit: str,
+    next_stash: Option<str>,
+    changed: Vec<str>,
+    changed_since_base: Vec<str>,
+    paths_drifted: bool,
+): Git {
+    fn toplevel(_cwd: str) -> str fails { Error } { toplevel_path.clone() }
+    fn head_commit(_dir: str) -> str fails { Error } { head.clone() }
+    fn current_branch(_dir: str) -> str fails { Error } { "main" }
+    fn default_branch(_dir: str) -> str fails { Error } { "main" }
+    fn is_clean(_dir: str) -> bool fails { Error } { changed.is_empty() }
+    fn status_porcelain(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn changed_files(_dir: str) -> Vec<str> fails { Error } { changed.clone() }
+    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } { changed_since_base.clone() }
+    fn untracked_files(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } { [] }
+    fn add_intent(_dir: str, _files: [str]) fails { Error } {}
+    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } {
+        if next_commit == head { .None } else { .Some(next_commit.clone()) }
+    }
+    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { next_stash.clone() }
+    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { paths_drifted }
+}
+
+priv fn sample_two_task_spec_json() -> str {
+    """
+    {
+      "slug": "two-tasks",
+      "objective": "Ship two tasks",
+      "plan_md": "# Plan\\nTwo tasks.",
+      "tasks": [
+        {"id": 1, "title": "Task one", "criteria": ["A"], "files": ["src/a.blood"], "risk": "low"},
+        {"id": 2, "title": "Task two", "criteria": ["B"], "files": ["src/b.blood"], "risk": "medium"}
+      ],
+      "gates": [
+        {"name": "test", "command": "nix run .#test", "timeout_sec": 120}
+      ]
+    }
+    """
 }

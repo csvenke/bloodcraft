@@ -8,7 +8,11 @@ pub service Git {
     fn is_clean(dir: str) -> bool fails { Error }
     fn status_porcelain(dir: str) -> Vec<str> fails { Error }
     fn changed_files(dir: str) -> Vec<str> fails { Error }
+    fn changed_files_since(dir: str, rev: str) -> Vec<str> fails { Error }
     fn untracked_files(dir: str) -> Vec<str> fails { Error }
     fn intent_to_add_files(dir: str) -> Vec<str> fails { Error }
     fn add_intent(dir: str, files: [str]) fails { Error }
+    fn commit_all(dir: str, message: str) -> Option<str> fails { Error }
+    fn stash_all(dir: str, message: str) -> Option<str> fails { Error }
+    fn paths_changed_since(dir: str, rev: str, paths: [str]) -> bool fails { Error }
 }

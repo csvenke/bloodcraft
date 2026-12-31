@@ -9,3 +9,42 @@ test "porcelain helpers extract intent-to-add paths including spaced names" {
     ]
     assert parse_intent_to_add_from_porcelain(lines.view_of()) == ["src/new file.blood"]
 }
+
+test "Git.Live commit_all, stash_all, changed_files_since, and paths_changed_since work in a real repo" {
+    provide { std.sys.Host, Git.Live } {
+        let tmp = std.r#test.TempDir.with_prefix("ops-git-cli")?
+        let dir = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+
+        let _ = run_git_capture(dir, ["init", "-q"])?
+        let _ = run_git_capture(dir, ["config", "user.name", "Ops Tester"])?
+        let _ = run_git_capture(dir, ["config", "user.email", "ops@example.com"])?
+        std.sys.write_text(std.path.join(dir, "a.txt"), "v1\n")?
+        std.sys.write_text(std.path.join(dir, "b.txt"), "v1\n")?
+        let _ = run_git_capture(dir, ["add", "-A"])?
+        let _ = run_git_capture(dir, ["commit", "--no-verify", "-q", "-m", "init"])?
+        let base = Git.head_commit(dir)?
+
+        // Clean tree -> commit_all and stash_all are no-ops.
+        assert Git.commit_all(dir, "empty")?.is_none()
+        assert Git.stash_all(dir, "empty")?.is_none()
+
+        // Modify a.txt and checkpoint commit.
+        std.sys.write_text(std.path.join(dir, "a.txt"), "v2\n")?
+        let cp = Git.commit_all(dir, "chore(ops): checkpoint task #1")?
+        assert cp is .Some(sha) && sha != base
+        assert Git.is_clean(dir)?
+
+        assert Git.changed_files_since(dir, base)? == ["a.txt"]
+        assert Git.paths_changed_since(dir, base, ["a.txt"])?
+        assert !Git.paths_changed_since(dir, base, ["b.txt"])?
+        assert Git.paths_changed_since(dir, "0000000000000000000000000000000000000000", ["b.txt"])?
+
+        // Modify b.txt + add untracked c.txt and stash_all cleans tree.
+        std.sys.write_text(std.path.join(dir, "b.txt"), "v2\n")?
+        std.sys.write_text(std.path.join(dir, "c.txt"), "new\n")?
+        let stashed = Git.stash_all(dir, "ops: parked task #2")?
+        assert stashed.is_some()
+        assert Git.is_clean(dir)?
+    }
+}

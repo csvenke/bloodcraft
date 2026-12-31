@@ -45,6 +45,8 @@ priv struct CloseJsonDto {
     @std.Json(omit_empty)
     pub sap_switch_hint: Option<str> = .None,
     @std.Json(omit_empty)
+    pub final_commit: Option<str> = .None,
+    @std.Json(omit_empty)
     pub intent_to_add_files: Vec<str> = [],
 }
 
@@ -130,8 +132,15 @@ priv fn render_task_action_output(resp: TaskActionOutcome, json: bool) -> Output
     if json {
         return Output { stdout: [std.json.encode_pretty(resp)], notes: [] }
     }
+    let extra = ""
+    if resp.checkpoint_commit is .Some(sha) {
+        extra.push(", commit ${short_commit_sha(sha)}")
+    }
+    if resp.parked_stash is .Some(stash_ref) {
+        extra.push(", stashed ${stash_ref}")
+    }
     Output {
-        stdout: ["${resp.target}: ${resp.action} (reworks ${resp.reworks_used}/${resp.max_reworks}, phase: ${resp.phase})"],
+        stdout: ["${resp.target}: ${resp.action} (reworks ${resp.reworks_used}/${resp.max_reworks}, phase: ${resp.phase}${extra})"],
         notes: [],
     }
 }
@@ -167,6 +176,7 @@ priv fn render_close_output(outcome: CloseOutcome, json: bool) -> Output {
             worktree: outcome.worktree.clone(),
             worktree_managed: outcome.worktree_managed,
             sap_switch_hint: outcome.sap_switch_hint.clone(),
+            final_commit: outcome.final_commit.clone(),
             intent_to_add_files: outcome.intent_to_add_files.clone(),
         }
         return Output { stdout: [std.json.encode_pretty(dto)], notes }
@@ -207,12 +217,19 @@ priv fn render_show_output(outcome: ShowOutcome, json: bool) -> Output {
 }
 
 priv fn render_learn_output(lesson: Lesson, json: bool) -> Output {
+    let notes: Vec<str> = []
+    if (lesson.scope is .Repo)
+        && lesson.paths.is_empty()
+        && (lesson.kind is .Gotcha || lesson.kind is .ReviewPattern)
+    {
+        notes.push("hint: pass --path <prefix> on repo gotcha/review_pattern lessons so ops can detect staleness")
+    }
     if json {
-        return Output { stdout: [std.json.encode_pretty(lesson)], notes: [] }
+        return Output { stdout: [std.json.encode_pretty(lesson)], notes }
     }
     Output {
         stdout: ["${lesson.id} [${lesson_kind_label(lesson.kind)}] ${lesson.summary}"],
-        notes: [],
+        notes,
     }
 }
 
@@ -221,8 +238,10 @@ priv fn render_recall_output(res: RecallResult, json: bool) -> Output {
         return Output { stdout: [std.json.encode_pretty(res)], notes: [] }
     }
     let lines: Vec<str> = []
-    for l in res.lessons {
-        lines.push("${l.id} [${lesson_kind_label(l.kind)}] ${l.summary}")
+    for item in res.lessons {
+        let l = item.lesson
+        let tag = format_freshness_tag(item.freshness, item.freshness_note)
+        lines.push("${l.id} [${lesson_kind_label(l.kind)}]${tag} ${l.summary}")
     }
     for g in res.gate_stats {
         lines.push("gate ${g.name}: `${g.command}` (max ${g.max_elapsed_ms}ms, suggest timeout ${g.suggested_timeout_sec}s)")
@@ -230,18 +249,29 @@ priv fn render_recall_output(res: RecallResult, json: bool) -> Output {
     for h in res.path_hotspots {
         lines.push("hotspot ${h.path}: ${h.reworks} rework(s), ${h.parks} park(s)")
     }
-    Output { stdout: lines, notes: [] }
+    Output { stdout: lines, notes: res.warnings.clone() }
 }
 
-priv fn render_memory_list_output(lessons: Vec<Lesson>, json: bool) -> Output {
+priv fn render_memory_list_output(lessons: Vec<EvaluatedLesson>, json: bool) -> Output {
     if json {
         return Output { stdout: [std.json.encode_pretty(lessons)], notes: [] }
     }
     let lines: Vec<str> = [
-        "${l.id}\t${lesson_kind_label(l.kind)}\t${l.summary}"
-        for l in lessons
+        "${item.lesson.id}\t${lesson_kind_label(item.lesson.kind)}\t${lesson_freshness_label(item.freshness)}\t${item.lesson.summary}"
+        for item in lessons
     ]
     Output { stdout: lines, notes: [] }
+}
+
+priv fn render_confirm_output(res: ConfirmOutcome, json: bool) -> Output {
+    if json {
+        return Output { stdout: [std.json.encode_pretty(res)], notes: [] }
+    }
+    let suffix = match res.verified_at_commit {
+        .Some(sha) => " at ${short_commit_sha(sha)}",
+        .None => "",
+    }
+    Output { stdout: ["confirmed ${res.confirmed}${suffix}"], notes: [] }
 }
 
 priv fn render_forget_output(res: ForgetOutcome, json: bool) -> Output {
@@ -249,4 +279,15 @@ priv fn render_forget_output(res: ForgetOutcome, json: bool) -> Output {
         return Output { stdout: [std.json.encode_pretty(res)], notes: [] }
     }
     Output { stdout: ["forgotten ${res.forgotten}"], notes: [] }
+}
+
+priv fn format_freshness_tag(freshness: LessonFreshness, note: Option<str>) -> str {
+    match freshness {
+        .Fresh => "",
+        .Unverified => match note {
+            .Some(n) => " [UNVERIFIED: ${n}]",
+            .None => " [UNVERIFIED]",
+        },
+        .StalePathMissing => " [STALE: path missing]",
+    }
 }

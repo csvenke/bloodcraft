@@ -107,32 +107,45 @@ test "memory lessons support supersede, forget, path-prioritized ranking, review
         let reloaded_repo = load_repo_memory_in(ops_root, "/repos/app")?
         let reloaded_global = load_global_memory_in(ops_root)?
 
-        let all_active = rank_lessons(
-            reloaded_repo.lessons.view_of(),
-            reloaded_global.lessons.view_of(),
+        let eval_repo: Vec<EvaluatedLesson> = [
+            EvaluatedLesson { lesson: l.clone() }
+            for l in reloaded_repo.lessons
+        ]
+        let eval_global: Vec<EvaluatedLesson> = [
+            EvaluatedLesson { lesson: l.clone() }
+            for l in reloaded_global.lessons
+        ]
+
+        let all_active = rank_evaluated_lessons(
+            eval_repo.view_of(),
+            eval_global.view_of(),
             .None,
             [],
             10u64,
         )
         assert all_active.len() == 3
-        for l in all_active {
-            assert l.id != l1.id
+        for item in all_active {
+            assert item.lesson.id != l1.id
         }
 
         let changed: Vec<str> = ["apps/ops/src/skill.blood"]
         let for_review = select_review_lessons(
-            reloaded_repo.lessons.view_of(),
-            reloaded_global.lessons.view_of(),
+            eval_repo.view_of(),
+            eval_global.view_of(),
             changed.view_of(),
             5u64,
         )
         assert for_review.len() == 1
-        assert for_review[0].id == l3.id
+        assert for_review[0].lesson.id == l3.id
 
         assert mark_lesson_forgotten(mut reloaded_global.lessons, g1.id)
-        let after_forget = rank_lessons(
-            reloaded_repo.lessons.view_of(),
-            reloaded_global.lessons.view_of(),
+        let eval_global_after: Vec<EvaluatedLesson> = [
+            EvaluatedLesson { lesson: l.clone() }
+            for l in reloaded_global.lessons
+        ]
+        let after_forget = rank_evaluated_lessons(
+            eval_repo.view_of(),
+            eval_global_after.view_of(),
             .Some("timeout_sec"),
             [],
             5u64,

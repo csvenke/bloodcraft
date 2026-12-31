@@ -19,7 +19,7 @@ All state, gate diffs, rework budgets, and git guardrails live in the `ops` CLI.
 
 ## Phase 1 — Interactive Planning (Stop & Wait for Approval)
 1. **Recall memory:** run `ops recall --repo --json` to load proven gate commands/timeouts, path hotspots, and repo lessons. (If your harness also has a memory tool, query it for repo context.)
-2. **Recon:** inspect the codebase (prefer a read-only subagent if your harness supports one).
+2. **Recon:** inspect the codebase (prefer a read-only subagent if your harness supports one). If any recalled lesson is flagged `unverified` or `stale_path_missing` in files you inspect, verify it and run `ops memory confirm <id>`, `ops learn --supersedes <id> ...`, or `ops memory forget <id>`.
 3. **Shape the goal:** challenge scope creep, identify edge cases, and ask at most **5 concise questions** (skip if requirements are already clear).
 4. **Write a concrete plan:**
    - Objective, ordered tasks (`1..N`) with **falsifiable acceptance criteria**, expected files, and `risk` (`low` | `medium` | `high`).
@@ -42,15 +42,15 @@ All state, gate diffs, rework budgets, and git guardrails live in the `ops` CLI.
    - If `ops init` fails because the tree is dirty or on a non-default worktree, ask the user whether to rerun with `--in-place`, `--move`, or `--worktree <path>`.
 2. **Baseline gates:** run `ops gate baseline --json`. Pre-existing failures are recorded and will never trigger rework.
 3. **Task loop** (for each pending task `N` from `ops status --json`):
-   - Implement task `N`. Never commit, rebase, switch branches, or push; only `git add -N` is allowed (for Nix flakes, pass `--intent-to-add` to `ops gate`).
+   - Implement task `N`. Never manually run `git commit`, `git rebase`, `git reset`, `git switch`, or `git push`; `ops` owns checkpoint commits. Only `git add -N` is allowed (for Nix flakes, pass `--intent-to-add` to `ops gate`).
    - Run `ops gate run --task N --json`:
      - `timed_out` → inconclusive; never treat as failure. Rerun with a higher `--timeout`.
      - `new_failure` → fix and rerun.
      - `pre_existing_failure` → ignore for rework; reported in debrief.
    - **Adversarial review:**
      - Run `ops tree-hash --save task-N-review`.
-     - Generate packet via `ops brief N --reviewer`.
-     - Review in a **fresh-context read-only subagent** if available (escalate model tier for `high`-risk tasks if supported); otherwise review strictly against the packet without editing files.
+     - Generate packet via `ops brief N --reviewer` (scoped to Task `N`'s diff against `HEAD`).
+     - Review in a **fresh-context read-only subagent on a different model** (ideally a different model family than the implementing agent; escalate tier for `high`-risk tasks) if your harness supports it; otherwise review strictly against the packet without editing files.
      - Verify `ops tree-hash --verify task-N-review` (aborts review if the tree was mutated).
    - **Triage findings:**
      - `🚨 Blocker` → fix and rework (`ops task N rework --finding "..."`).
@@ -58,15 +58,15 @@ All state, gate diffs, rework budgets, and git guardrails live in the `ops` CLI.
      - `💡 Suggestion` → log for debrief (do not rework).
      - `❓ Question` → answer from the approved plan; if unanswerable, park (`ops task N park --note "..."`).
    - **Rework budget:** max **1 rework** per task. If a 2nd rework is refused by `ops`, park the task and continue.
-   - Record verdict: `ops task N verify --note "..."` (or `park`).
+   - Record verdict: `ops task N verify --note "..."` (auto-commits a checkpoint) or `ops task N park --note "..."` (stashes unfinished edits so the next task starts clean).
 4. **Final gates & review:**
    - Run `ops gate final --json`.
-   - Snapshot with `ops tree-hash --save final-review`, run adversarial review on `ops brief final --reviewer` (escalate model tier if supported), verify with `ops tree-hash --verify final-review`.
+   - Snapshot with `ops tree-hash --save final-review`, run adversarial review on `ops brief final --reviewer` (full `base_commit..HEAD` diff; use a different model and escalate tier if supported), verify with `ops tree-hash --verify final-review`.
    - Max 1 final rework (`ops task final rework --finding "..."`); if still blocked, close with `--status stopped`.
 5. **Close, Learn & Debrief:**
-   - Run `ops close --status completed --json` (or `stopped`).
-   - Record **0–3 concise lessons** via `ops learn --kind gotcha|review_pattern|decision|convention --summary "..." [--path <prefix>] [--tag <tag>]` *only* if a rework, park, or genuine repo surprise occurred (skip if routine).
-   - Print the rendered `debrief.md` summary, including `git add -N` files, mission path, and `sap sw <worktree-name>` when `worktree_managed: true`.
+   - Run `ops close --status completed --json` (auto-commits any final rework) or `--status stopped`.
+   - Record **0–3 concise lessons** via `ops learn --kind gotcha|review_pattern|decision|convention --summary "..." [--path <prefix>] [--tag <tag>]` *only* if a rework, park, or genuine repo surprise occurred (always pass `--path` for repo gotchas/review patterns so staleness detection works). Confirm/supersede/forget any `[UNVERIFIED]` lessons checked during the mission.
+   - Print the rendered `debrief.md` summary, including review/commit commands (`git diff`, `git reset --soft`), mission path, and `sap sw <worktree-name>` when `worktree_managed: true`.
 """
 
 @derive(Eq, Show)
