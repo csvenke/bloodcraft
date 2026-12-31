@@ -1,8 +1,15 @@
 namespace ops
 
-test "install_skill installs, respects dry-run, refuses overwrite without --force, and overwrites with --force" {
-    let env = std.sys.EnvMap.from([("HOME", "/home/tester")])?
-    provide { std.sys.MemFs(), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Clock.Fixed, Host.Live } {
+test "install_skill is idempotent, safe-updates unmodified files, and protects local edits" {
+    let env = std.sys.EnvMap.from([("XDG_STATE_HOME", "/state"), ("HOME", "/home/tester")])?
+    provide {
+        std.sys.MemFs(),
+        std.sys.Env.Fixed(move env),
+        std.sys.Stdio.Capture,
+        std.sys.Clock.Fixed,
+        MissionStore.Live,
+        Host.Live,
+    } {
         let opts = SetupOptions { dir: .Some("/skills"), dry_run: true }
         let dry = install_skill(opts, "/work")?
         assert dry.target_path == "/skills/ops/SKILL.md"
@@ -11,8 +18,27 @@ test "install_skill installs, respects dry-run, refuses overwrite without --forc
 
         let first = install_skill(SetupOptions { dir: .Some("/skills") }, "/work")?
         assert first.action == "installed"
-        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == canonical_skill_file_content()
 
+        // Re-running setup when already identical is idempotent.
+        let same = install_skill(SetupOptions { dir: .Some("/skills") }, "/work")?
+        assert same.action == "up_to_date"
+
+        // Simulate an older ops-installed skill: safe update succeeds without --force.
+        std.sys.write_text("/skills/ops/SKILL.md", "older ops skill\n")?
+        let old_hash = skill_content_hash("older ops skill\n")
+        let sync_state = MissionStore.load_skill_sync()?
+        upsert_skill_record(mut sync_state, "/skills/ops/SKILL.md", old_hash, "2026-01-01T00:00:00Z")
+        MissionStore.save_skill_sync(sync_state)?
+
+        let dry_update = install_skill(SetupOptions { dir: .Some("/skills"), dry_run: true }, "/work")?
+        assert dry_update.action == "would_update"
+        let updated = install_skill(SetupOptions { dir: .Some("/skills") }, "/work")?
+        assert updated.action == "updated"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == canonical_skill_file_content()
+
+        // Locally edited file is protected unless --force is passed.
+        std.sys.write_text("/skills/ops/SKILL.md", "hand edited")?
         let blocked: Result<SetupResult, Error> = try install_skill(
             SetupOptions { dir: .Some("/skills") },
             "/work",
@@ -25,13 +51,12 @@ test "install_skill installs, respects dry-run, refuses overwrite without --forc
         )?
         assert dry_force.action == "would_overwrite"
 
-        std.sys.write_text("/skills/ops/SKILL.md", "old")?
         let second = install_skill(
             SetupOptions { dir: .Some("/skills"), force: true },
             "/work",
         )?
         assert second.action == "overwritten"
-        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == canonical_skill_file_content()
 
         std.sys.Fs.make_dir_all("/dir-target/ops/SKILL.md")?
         let dir_err: Result<SetupResult, Error> = try install_skill(
@@ -39,5 +64,51 @@ test "install_skill installs, respects dry-run, refuses overwrite without --forc
             "/work",
         )
         assert dir_err is .Err(.TargetExists { kind: "directory", .. })
+    }
+}
+
+test "auto_sync_installed_skills updates unmodified skills, preserves local edits, and respects OPS_NO_AUTO_SYNC" {
+    let env = std.sys.EnvMap.from([("XDG_STATE_HOME", "/state"), ("HOME", "/home/tester")])?
+    provide {
+        std.sys.MemFs(),
+        std.sys.Env.Fixed(move env),
+        std.sys.Stdio.Capture,
+        std.sys.Clock.Fixed,
+        MissionStore.Live,
+        Host.Live,
+    } {
+        std.sys.Fs.make_dir_all("/a/ops")?
+        std.sys.Fs.make_dir_all("/b/ops")?
+        std.sys.write_text("/a/ops/SKILL.md", "old unmodified\n")?
+        std.sys.write_text("/b/ops/SKILL.md", "user custom edit\n")?
+
+        let state = SkillSyncState {}
+        upsert_skill_record(mut state, "/a/ops/SKILL.md", skill_content_hash("old unmodified\n"), "2026-01-01T00:00:00Z")
+        upsert_skill_record(mut state, "/b/ops/SKILL.md", skill_content_hash("old unmodified\n"), "2026-01-01T00:00:00Z")
+        upsert_skill_record(mut state, "/missing/ops/SKILL.md", skill_content_hash("old"), "2026-01-01T00:00:00Z")
+        MissionStore.save_skill_sync(state)?
+
+        let notices = auto_sync_installed_skills()
+        assert notices.len() == 2
+        assert notices[0].contains("updated /a/ops/SKILL.md")
+        assert notices[1].contains("locally modified")
+        assert std.sys.Fs.read_text("/a/ops/SKILL.md")? == canonical_skill_file_content()
+        assert std.sys.Fs.read_text("/b/ops/SKILL.md")? == "user custom edit\n"
+
+        // Second run: /a is now up-to-date, only /b still warns.
+        let second_notices = auto_sync_installed_skills()
+        assert second_notices.len() == 1
+        assert second_notices[0].contains("/b/ops/SKILL.md")
+
+        // OPS_NO_AUTO_SYNC=1 disables auto-sync completely.
+        let disabled_env = std.sys.EnvMap.from([
+            ("XDG_STATE_HOME", "/state"),
+            ("HOME", "/home/tester"),
+            ("OPS_NO_AUTO_SYNC", "1"),
+        ])?
+        let suppressed = provide { std.sys.Env.Fixed(move disabled_env), Host.Live } {
+            auto_sync_installed_skills()
+        }
+        assert suppressed.is_empty()
     }
 }

@@ -17,6 +17,8 @@ pub service MissionStore {
     fn save_global_memory(mem: GlobalMemory) fails { Error }
     fn load_repo_memory(repo: str) -> RepoMemory fails { Error }
     fn save_repo_memory(mem: RepoMemory) fails { Error }
+    fn load_skill_sync() -> SkillSyncState fails { Error }
+    fn save_skill_sync(state: SkillSyncState) fails { Error }
 }
 
 pub service Host {
@@ -24,7 +26,9 @@ pub service Host {
     fn today_utc_date() -> str
     fn detect_session_id(explicit: Option<str>) -> Option<str>
     fn home_dir() -> Option<str>
+    fn auto_sync_disabled() -> bool
     fn read_input(path: str) -> str fails { Error }
+    fn read_regular_file(path: str) -> Option<str> fails { Error }
     fn file_exists(path: str) -> bool
     fn hash_worktree_files(worktree: str, head: str, status: [str], sorted_files: [str]) -> str fails { Error }
     fn install_skill_file(target: str, content: str, dry_run: bool, force: bool) -> SetupResult fails { Error }

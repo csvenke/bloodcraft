@@ -4,7 +4,113 @@ pub fn embedded_skill() -> str {
     EMBEDDED_SKILL_MD.clone()
 }
 
-pub fn install_skill(options: SetupOptions, cwd: str) -> SetupResult needs { Host } fails { Error } {
+pub fn install_skill(
+    options: SetupOptions,
+    cwd: str,
+) -> SetupResult needs { MissionStore, Host } fails { Error } {
     let target = resolve_setup_target(options, cwd, Host.home_dir())?
-    Host.install_skill_file(target, "${EMBEDDED_SKILL_MD}\n", options.dry_run, options.force)?
+    let content = canonical_skill_file_content()
+    let embedded_hash = skill_content_hash(content)
+
+    let sync_state = match try MissionStore.load_skill_sync() {
+        .Ok(s) => s,
+        .Err(_) => SkillSyncState {},
+    }
+
+    if Host.read_regular_file(target)? is .Some(disk_text) {
+        let disk_hash = skill_content_hash(disk_text)
+        if disk_hash == embedded_hash && !options.force {
+            if !options.dry_run {
+                record_skill_install(mut sync_state, target, embedded_hash)
+            }
+            return SetupResult { target_path: target, action: "up_to_date" }
+        }
+        if !options.force {
+            if find_skill_record_hash(sync_state, target) is .Some(prev_hash) {
+                if disk_hash == prev_hash {
+                    let _ = Host.install_skill_file(target, content, options.dry_run, true)?
+                    if !options.dry_run {
+                        record_skill_install(mut sync_state, target, embedded_hash)
+                    }
+                    let action = if options.dry_run { "would_update" } else { "updated" }
+                    return SetupResult { target_path: target, action }
+                }
+            }
+        }
+    }
+
+    let result = Host.install_skill_file(target, content, options.dry_run, options.force)?
+    if !options.dry_run {
+        record_skill_install(mut sync_state, target, embedded_hash)
+    }
+    result
+}
+
+/// Checks all `ops`-installed `SKILL.md` files and atomically updates any that are
+/// outdated and unmodified by the user. Never overwrites symlinks or locally edited files.
+pub fn auto_sync_installed_skills() -> Vec<str> needs { MissionStore, Host } {
+    if Host.auto_sync_disabled() {
+        return []
+    }
+    let sync_state = match try MissionStore.load_skill_sync() {
+        .Ok(s) => s,
+        .Err(_) => return [],
+    }
+    if sync_state.installed.is_empty() {
+        return []
+    }
+
+    let content = canonical_skill_file_content()
+    let embedded_hash = skill_content_hash(content)
+    let notices: Vec<str> = []
+    let dirty = false
+    let now = Host.now_rfc3339()
+
+    for i in 0..sync_state.installed.len() {
+        let path = sync_state.installed[i].path.clone()
+        let prev_hash = sync_state.installed[i].blake3.clone()
+        let disk_opt: Option<str> = match try Host.read_regular_file(path) {
+            .Ok(opt) => opt,
+            .Err(_) => .None,
+        }
+        let .Some(disk_text) = disk_opt else {
+            continue
+        }
+        let disk_hash = skill_content_hash(disk_text)
+        match decide_skill_sync(disk_hash, prev_hash, embedded_hash) {
+            .UpToDate => (),
+            .UpdateSafe => {
+                let written = try Host.install_skill_file(path, content, false, true)
+                if written.is_ok() {
+                    sync_state.installed[i].blake3 = embedded_hash.clone()
+                    sync_state.installed[i].updated_at = now.clone()
+                    dirty = true
+                    notices.push("ops: updated ${path}")
+                }
+            },
+            .LocallyModified => {
+                notices.push("ops: ${path} was locally modified; run 'ops setup --force' to update")
+            },
+        }
+    }
+
+    if dirty {
+        let save_res: Result<(), Error> = try MissionStore.save_skill_sync(sync_state)
+        if save_res is .Err(_) {
+            notices.push("ops: warning: updated SKILL.md but could not save skill_sync.json")
+        }
+    }
+    notices
+}
+
+priv fn record_skill_install(
+    mut sync_state: SkillSyncState,
+    path: str,
+    blake3: str,
+) needs { MissionStore, Host } {
+    upsert_skill_record(mut sync_state, path, blake3, Host.now_rfc3339())
+    let save_res: Result<(), Error> = try MissionStore.save_skill_sync(sync_state)
+    match move save_res {
+        .Ok(()) | .Err(_) => (),
+    }
 }
