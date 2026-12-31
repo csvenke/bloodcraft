@@ -204,6 +204,13 @@ priv layer MockPicker(index: Option<u64>): Picker {
             _ => .None,
         }
     }
+
+    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error } {
+        match index {
+            .Some(i) if i < prs.len() => .Some(prs[i].clone()),
+            _ => .None,
+        }
+    }
 }
 
 test "cmd_init creates repo layout, handles slashed branch, and rejects non-empty dir" {

@@ -90,6 +90,15 @@ pub enum Cli {
         @cli.Command(short: "D", help: "also delete the worktree's branch")
         delete_branch: bool,
     },
+    /// Create or switch to a worktree for a GitHub pull request (requires gh)
+    Pr {
+        @cli.Command(positional: true, value_name: "NUMBER", help: "pull request number (interactive picker if omitted)")
+        number: Option<str>,
+        @cli.Command(help: "skip running after-worktree-add hook")
+        no_hooks: bool,
+        @cli.Command(short: "p", help: "print worktree path to stdout")
+        print_path: bool,
+    },
     /// Prune stale worktrees and delete their branches
     Prune {
         @cli.Command(help: "show what would be pruned without making changes")
@@ -160,6 +169,7 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
     std.sys.Fs,
     std.sys.Random,
     Git,
+    GitHub,
     Tools,
     Picker,
 } fails { Error } {
@@ -187,6 +197,8 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
         .List { json } => cmd_list(cwd, json)?,
         .Remove { name, force, delete_branch } =>
             cmd_remove(cwd, name, RemoveOptions { force, delete_branch })?,
+        .Pr { number, no_hooks, print_path } =>
+            cmd_pr(cwd, number, PrOptions { no_hooks, print_path })?,
         .Prune { dry_run, keep_branches, force } =>
             cmd_prune(cwd, PruneOptions { dry_run, keep_branches, force })?,
         .Sync => cmd_sync(cwd)?,
@@ -202,6 +214,7 @@ pub fn run_cli(args: [str], cwd: str) -> u8 needs {
     std.sys.Fs,
     std.sys.Random,
     Git,
+    GitHub,
     Tools,
     Picker,
 } {
@@ -257,6 +270,7 @@ pub fn main() -> u8 {
         terminal.HostSys,
         terminal.TermWakeCtlSys,
         Git.Live,
+        GitHub.Live,
         Tools.Live,
         Picker.Live,
     } {

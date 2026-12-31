@@ -10,7 +10,7 @@ pub fn render_shell_init(shell: str, aliases: bool) -> str fails { Error } {
 # sap shell integration (bash)
 sap() {
   case "$${1:-}" in
-    init|clone|add|switch|sw)
+    init|clone|add|switch|sw|pr)
       local _sap_tmp _sap_target _sap_rc
       _sap_tmp="$$(mktemp)" || return 1
       trap 'rm -f -- "$$_sap_tmp"' RETURN
