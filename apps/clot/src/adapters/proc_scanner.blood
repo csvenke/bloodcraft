@@ -1,0 +1,206 @@
+namespace clot
+
+pub layer PortScanner.Live: PortScanner needs { ProcFs } {
+    fn scan(scope: ScanScope) -> ScanReport fails { Error } {
+        scan_proc(scope, std.os.current_euid(), std.os.current_pid())?
+    }
+}
+
+priv struct ListeningSockets {
+    by_inode: Map<u64, Vec<SocketEntry>>,
+    all_ports: Set<u16>,
+}
+
+priv struct ProcessDetails {
+    uid: Option<u32>,
+    name: str,
+    cmdline: str,
+    cwd: Option<str>,
+}
+
+priv fn scan_proc(
+    scope: ScanScope,
+    current_uid: Option<u32>,
+    self_pid: u32,
+) -> ScanReport needs { ProcFs } fails { Error } {
+    let sockets = load_listening_sockets()?
+    if sockets.by_inode.len() == 0 {
+        return ScanReport {}
+    }
+
+    let proc_entries = try { ProcFs.list_names("/proc")? } catch {
+        ProcIo { detail } => fail .Io { detail },
+    }
+
+    let listeners: Vec<Listener> = []
+    let resolved_ports: Set<u16> = Set.new()
+
+    for entry in proc_entries {
+        let .Some(pid) = parse_pid_name(entry) else { continue }
+        // Never target PID 1 (init / systemd socket manager) or our own process.
+        if pid <= 1u32 || pid == self_pid {
+            continue
+        }
+        collect_process_listeners(
+            pid,
+            scope,
+            current_uid,
+            sockets.by_inode,
+            mut listeners,
+            mut resolved_ports,
+        )
+    }
+
+    ScanReport {
+        listeners: dedupe_and_sort_listeners(move listeners),
+        hidden_ports: find_hidden_ports(sockets.all_ports, resolved_ports),
+    }
+}
+
+priv fn load_listening_sockets() -> ListeningSockets needs { ProcFs } fails { Error } {
+    let tcp_bytes = try { ProcFs.read_bytes("/proc/net/tcp")? } catch {
+        ProcIo { detail } => fail .Io { detail },
+    }
+    let tcp_text = try { std.text.from_utf8(tcp_bytes)? } catch {
+        std.Malformed { .. } => fail .Io { detail: "/proc/net/tcp: invalid utf-8" },
+    }
+
+    let by_inode: Map<u64, Vec<SocketEntry>> = Map.new()
+    let all_ports: Set<u16> = Set.new()
+    index_sockets(mut by_inode, mut all_ports, parse_proc_net_tcp(tcp_text, false))
+
+    if read_optional_text("/proc/net/tcp6") is .Some(tcp6_text) {
+        index_sockets(mut by_inode, mut all_ports, parse_proc_net_tcp(tcp6_text, true))
+    }
+
+    ListeningSockets { by_inode, all_ports }
+}
+
+priv fn index_sockets(
+    mut by_inode: Map<u64, Vec<SocketEntry>>,
+    mut all_ports: Set<u16>,
+    sockets: Vec<SocketEntry>,
+) {
+    for sock in sockets {
+        let _ = all_ports.insert(sock.port)
+        let inode = sock.inode
+        let list = match by_inode.remove(inode) {
+            .Some(existing) => existing,
+            .None => [],
+        }
+        list.push(sock.clone())
+        by_inode.insert(inode, move list)
+    }
+}
+
+priv fn collect_process_listeners(
+    pid: u32,
+    scope: ScanScope,
+    current_uid: Option<u32>,
+    by_inode: Map<u64, Vec<SocketEntry>>,
+    mut listeners: Vec<Listener>,
+    mut resolved_ports: Set<u16>,
+) needs { ProcFs } {
+    let matched = find_process_sockets(pid, by_inode)
+    if matched.is_empty() {
+        return
+    }
+
+    let uid = read_process_uid(pid)
+    if !is_visible_to_scope(scope, current_uid, uid) {
+        return
+    }
+
+    let details = read_process_details(pid, uid)
+    for sock in matched {
+        let _ = resolved_ports.insert(sock.port)
+        listeners.push(Listener {
+            port: sock.port,
+            addr: sock.addr.clone(),
+            pid,
+            uid: details.uid,
+            name: details.name.clone(),
+            cmdline: details.cmdline.clone(),
+            cwd: details.cwd.clone(),
+        })
+    }
+}
+
+priv fn find_process_sockets(
+    pid: u32,
+    by_inode: Map<u64, Vec<SocketEntry>>,
+) -> Vec<SocketEntry> needs { ProcFs } {
+    let links = try { ProcFs.read_dir_links("/proc/${pid}/fd")? } catch {
+        ProcIo { .. } => return [],
+    }
+
+    let matched: Vec<SocketEntry> = []
+    for link in links {
+        let .Some(inode) = parse_socket_inode(link) else { continue }
+        if by_inode.get_view(inode) is .Some(socks) {
+            for sock in socks {
+                matched.push(sock.clone())
+            }
+        }
+    }
+    matched
+}
+
+priv fn is_visible_to_scope(scope: ScanScope, current_uid: Option<u32>, owner_uid: Option<u32>) -> bool {
+    if scope is .AllUsers {
+        return true
+    }
+    if current_uid is .Some(me) {
+        if owner_uid is .Some(owner) && owner != me {
+            return false
+        }
+    }
+    true
+}
+
+priv fn read_process_uid(pid: u32) -> Option<u32> needs { ProcFs } {
+    match read_optional_text("/proc/${pid}/status") {
+        .Some(status) => parse_uid_from_status(status),
+        .None => .None,
+    }
+}
+
+priv fn read_process_details(pid: u32, uid: Option<u32>) -> ProcessDetails needs { ProcFs } {
+    let name = match read_optional_text("/proc/${pid}/comm") {
+        .Some(comm) => {
+            let cleaned = sanitize_text(comm)
+            if cleaned.is_empty() { "unknown" } else { cleaned }
+        },
+        .None => "unknown",
+    }
+    let cmdline = match try ProcFs.read_bytes("/proc/${pid}/cmdline") {
+        .Ok(bytes) => parse_cmdline(bytes.view_of()),
+        .Err(_) => "",
+    }
+    let cwd: Option<str> = match try ProcFs.read_link("/proc/${pid}", "cwd") {
+        .Ok(path) if !path.is_empty() => .Some(sanitize_text(path)),
+        _ => .None,
+    }
+    ProcessDetails { uid, name, cmdline, cwd }
+}
+
+priv fn find_hidden_ports(all_ports: Set<u16>, resolved_ports: Set<u16>) -> Vec<u16> {
+    let hidden: Vec<u16> = []
+    for port in all_ports.items_view() {
+        if !resolved_ports.contains(port) {
+            hidden.push(port)
+        }
+    }
+    hidden.sort()
+    hidden
+}
+
+priv fn read_optional_text(path: str) -> Option<str> needs { ProcFs } {
+    let bytes = try { ProcFs.read_bytes(path)? } catch {
+        ProcIo { .. } => return .None,
+    }
+    let text = try { std.text.from_utf8(bytes)? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(move text)
+}

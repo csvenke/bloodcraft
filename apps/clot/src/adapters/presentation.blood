@@ -1,0 +1,119 @@
+namespace clot
+
+priv fn format_listener_table(listeners: [Listener], home: Option<str>) -> Vec<str> {
+    let (max_port, max_pid, max_name) = measure_table_columns(listeners)
+    let lines: Vec<str> = Vec.with_capacity(listeners.len())
+
+    for listener in listeners {
+        let col_port = pad_right(":${listener.port}", max_port)
+        let col_pid = pad_right("${listener.pid}", max_pid)
+        let col_name = pad_right(listener.name, max_name)
+        let detail = format_picker_detail(listener, home)
+        if detail.is_empty() {
+            lines.push("${col_port}  ${col_pid}  ${col_name}")
+        } else {
+            lines.push("${col_port}  ${col_pid}  ${col_name}  ${detail}")
+        }
+    }
+
+    lines
+}
+
+priv fn format_signaled_line(listener: Listener, signal: Signal) -> str {
+    "clotted ${listener.name} (pid ${listener.pid}) on :${listener.port} with ${format_signal_label(signal)}"
+}
+
+priv fn format_already_exited_line(listener: Listener) -> str {
+    "pid ${listener.pid} (${listener.name}) on :${listener.port} already exited"
+}
+
+priv fn format_signal_label(signal: Signal) -> str {
+    match signal {
+        .Term => "SIGTERM",
+        .Kill => "SIGKILL",
+    }
+}
+
+priv fn format_picker_label(listener: Listener) -> str {
+    ":${listener.port}  ${listener.name} (${listener.pid})"
+}
+
+priv fn format_picker_detail(listener: Listener, home: Option<str>) -> str {
+    let cwd_part = match listener.cwd {
+        .Some(c) if !c.is_empty() => shorten_home_path(c, home),
+        _ => "",
+    }
+    let cmd_part = if !listener.cmdline.is_empty() && listener.cmdline != listener.name {
+        listener.cmdline.clone()
+    } else {
+        ""
+    }
+
+    if !cwd_part.is_empty() && !cmd_part.is_empty() {
+        "${cwd_part} — ${cmd_part}"
+    } else if !cwd_part.is_empty() {
+        cwd_part
+    } else if !cmd_part.is_empty() {
+        cmd_part
+    } else {
+        listener.addr.clone()
+    }
+}
+
+priv fn shorten_home_path(path: str, home: Option<str>) -> str {
+    let .Some(h) = home else {
+        return path.clone()
+    }
+    if h.is_empty() {
+        return path.clone()
+    }
+
+    let clean_home = if h.len() > 1 && h.ends_with("/") {
+        h[0..h.len() - 1].clone()
+    } else {
+        h.clone()
+    }
+    if path == clean_home {
+        return "~"
+    }
+
+    let prefix = "${clean_home}/"
+    if path.starts_with(prefix) {
+        return "~/${path[prefix.len()..path.len()]}"
+    }
+    path.clone()
+}
+
+priv fn measure_table_columns(listeners: [Listener]) -> (u64, u64, u64) {
+    let max_port: u64 = 0
+    let max_pid: u64 = 0
+    let max_name: u64 = 0
+
+    for listener in listeners {
+        let port_len = ":${listener.port}".len()
+        let pid_len = "${listener.pid}".len()
+        if port_len > max_port {
+            max_port = port_len
+        }
+        if pid_len > max_pid {
+            max_pid = pid_len
+        }
+        if listener.name.len() > max_name {
+            max_name = listener.name.len()
+        }
+    }
+
+    (max_port, max_pid, max_name)
+}
+
+priv fn pad_right(text: str, width: u64) -> str {
+    if text.len() >= width {
+        return text.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(width)
+    out.push_str(text)
+    for _ in 0..(width - text.len()) {
+        out.push_byte(' ')
+    }
+    out.to_str() ?? text.clone()
+}

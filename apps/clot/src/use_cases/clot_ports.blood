@@ -1,0 +1,133 @@
+namespace clot
+
+/// Scans listening TCP ports and lists, prints PIDs, or signals the matched or picked processes.
+pub fn clot_ports(
+    ports: [u16],
+    scope: ScanScope,
+    action: Action,
+) -> Outcome needs {
+    PortScanner,
+    PortPicker,
+    ProcessSignaler,
+} fails { Error } {
+    let report = PortScanner.scan(scope)?
+
+    if !ports.is_empty() {
+        return execute_direct_ports(report, ports, action)?
+    }
+
+    match action {
+        .List => .Listed(report.listeners),
+        .PrintPid => {
+            let selected = pick_listener_from(report.listeners.view_of())?
+            .PrintedPids([selected.pid])
+        },
+        .SendSignal(signal) => {
+            let selected = pick_listener_from(report.listeners.view_of())?
+            let result = ProcessSignaler.send_signal(selected.pid, signal)?
+            .Signaled([SignalAttempt {
+                listener: selected,
+                signal,
+                outcome: signal_result_to_outcome(result),
+            }])
+        },
+    }
+}
+
+priv fn execute_direct_ports(
+    report: ScanReport,
+    ports: [u16],
+    action: Action,
+) -> Outcome needs { ProcessSignaler } fails { Error } {
+    let matched = find_listeners_for_ports(report, ports)?
+
+    match action {
+        .List => .Listed(matched),
+        .PrintPid => .PrintedPids(unique_pids(matched.view_of())),
+        .SendSignal(signal) => .Signaled(signal_unique_listeners(matched.view_of(), signal)),
+    }
+}
+
+priv fn pick_listener_from(listeners: [Listener]) -> Listener needs { PortPicker } fails { Error } {
+    if listeners.is_empty() {
+        fail .NoListeners
+    }
+    let .Some(selected) = PortPicker.pick_listener(listeners)? else {
+        fail .Cancelled
+    }
+    selected
+}
+
+priv fn find_listeners_for_ports(report: ScanReport, ports: [u16]) -> Vec<Listener> fails { Error } {
+    let matched: Vec<Listener> = []
+    for port in dedupe_ports(ports) {
+        let found = false
+        for listener in report.listeners {
+            if listener.port == port {
+                matched.push(listener.clone())
+                found = true
+            }
+        }
+        if !found {
+            if report.hidden_ports.contains(port) {
+                fail .PortHidden { port }
+            }
+            fail .PortNotFound { port }
+        }
+    }
+    matched
+}
+
+priv fn signal_unique_listeners(listeners: [Listener], signal: Signal) -> Vec<SignalAttempt> needs {
+    ProcessSignaler,
+} {
+    let seen: Set<u32> = Set.new()
+    let attempts: Vec<SignalAttempt> = []
+
+    for listener in listeners {
+        if !seen.insert(listener.pid) {
+            continue
+        }
+        let outcome = try {
+            signal_result_to_outcome(ProcessSignaler.send_signal(listener.pid, signal)?)
+        } catch {
+            err => .Failed(err),
+        }
+        attempts.push(SignalAttempt {
+            listener: listener.clone(),
+            signal,
+            outcome,
+        })
+    }
+
+    attempts
+}
+
+priv fn signal_result_to_outcome(result: SignalResult) -> SignalOutcome {
+    match result {
+        .Signaled => .Signaled,
+        .AlreadyExited => .AlreadyExited,
+    }
+}
+
+priv fn unique_pids(listeners: [Listener]) -> Vec<u32> {
+    let seen: Set<u32> = Set.new()
+    let pids: Vec<u32> = []
+    for listener in listeners {
+        if seen.insert(listener.pid) {
+            pids.push(listener.pid)
+        }
+    }
+    pids
+}
+
+priv fn dedupe_ports(ports: [u16]) -> Vec<u16> {
+    let seen: Set<u16> = Set.new()
+    let unique: Vec<u16> = Vec.with_capacity(ports.len())
+    for port in ports {
+        if seen.insert(port) {
+            unique.push(port)
+        }
+    }
+    unique
+}

@@ -1,0 +1,27 @@
+namespace clot
+
+pub layer ProcessSignaler.Live: ProcessSignaler needs { std.sys.ProcSys } {
+    fn send_signal(pid: u32, signal: Signal) -> SignalResult fails { Error } {
+        let _ = try { std.sys.ProcSys.send_signal(pid.to_i32(), os_signal_number(signal))? } catch {
+            err => return classify_signal_errno(pid, err)?,
+        }
+        .Signaled
+    }
+}
+
+priv fn os_signal_number(signal: Signal) -> i32 {
+    match signal {
+        .Term => std.os.SIGTERM,
+        .Kill => 9i32,
+    }
+}
+
+priv fn classify_signal_errno(pid: u32, err: std.os.Errno) -> SignalResult fails { Error } {
+    if err.code == std.os.ESRCH {
+        return .AlreadyExited
+    }
+    if err.code == std.os.EPERM {
+        fail .PermissionDenied { pid }
+    }
+    fail .SignalFailed { pid, detail: err.message() }
+}

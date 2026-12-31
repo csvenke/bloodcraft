@@ -1,0 +1,5 @@
+namespace clot
+
+pub service ProcessSignaler {
+    fn send_signal(pid: u32, signal: Signal) -> SignalResult fails { Error }
+}

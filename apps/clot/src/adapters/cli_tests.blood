@@ -1,0 +1,87 @@
+namespace clot
+
+test "parse_cli_command maps flags and positional ports to commands" {
+    assert parse_cli_command(["-v"])? == .PrintVersion
+    assert parse_cli_command(["-f", "3000", "5173"])? == .Clot {
+        raw_ports: ["3000", "5173"],
+        scope: .CurrentUser,
+        action: .SendSignal(.Kill),
+    }
+    assert parse_cli_command(["-p", "-a"])? == .Clot {
+        raw_ports: [],
+        scope: .AllUsers,
+        action: .PrintPid,
+    }
+    assert parse_cli_command(["-l"])? == .Clot {
+        raw_ports: [],
+        scope: .CurrentUser,
+        action: .List,
+    }
+    assert parse_cli_command([])? == .Clot {
+        raw_ports: [],
+        scope: .CurrentUser,
+        action: .SendSignal(.Term),
+    }
+    assert parse_cli_command(["-l", "-p", "-f"])? == .Clot {
+        raw_ports: [],
+        scope: .CurrentUser,
+        action: .List,
+    }
+    assert parse_cli_command(["-p", "-f"])? == .Clot {
+        raw_ports: [],
+        scope: .CurrentUser,
+        action: .PrintPid,
+    }
+}
+
+test "format_error produces clear messages" {
+    assert format_error(.NoListeners) == "no listening TCP ports found"
+    assert format_error(.Cancelled) == "no port selected"
+    assert format_error(.InvalidPort { raw: "abc" }) == "invalid port: abc"
+    assert format_error(.PortNotFound { port: 3000u16 }) == "no process listening on port 3000"
+    assert format_error(.PortHidden { port: 22u16 }) == "port 22 is listening, but its process is not readable (try sudo)"
+    assert format_error(.PermissionDenied { pid: 42u32 }) == "permission denied signaling pid 42"
+    assert format_error(.SignalFailed { pid: 42u32, detail: "gone" }) == "failed to signal pid 42: gone"
+    assert format_error(.Io { detail: "boom" }) == "boom"
+}
+
+test "run_cli prints version, handles partial signal failures, and formats errors to stderr" {
+    let report = ScanReport {
+        listeners: [
+            Listener { port: 3000u16, addr: "127.0.0.1", pid: 1001u32, name: "node" },
+            Listener { port: 5000u16, addr: "0.0.0.0", pid: 2002u32, name: "dotnet" },
+        ],
+    }
+
+    provide {
+        std.sys.Stdio.Capture,
+        std.sys.Env.Empty,
+        PortScanner.Fixed(move report),
+        PortPicker.PickFirst,
+        ProcessSignaler.PartialFail(2002u32),
+    } {
+        assert run_cli(["-v"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        let rc = run_cli(["3000", "5000"], "9.9.9")
+        assert rc == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "clotted node (pid 1001) on :3000 with SIGTERM\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "permission denied signaling pid 2002\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        assert run_cli(["-l"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains(":3000")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["-p"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "1001\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["not-a-port"], "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("invalid port: not-a-port")
+    }
+}

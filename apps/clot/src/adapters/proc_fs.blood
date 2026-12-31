@@ -1,0 +1,75 @@
+namespace clot
+
+@derive(Eq, Show)
+pub struct ProcIo {
+    pub detail: str,
+}
+
+/// Adapter-internal seam over Linux `/proc` filesystem operations so `PortScanner.Live`
+/// can be tested deterministically without touching the host `/proc`.
+pub service ProcFs {
+    fn read_bytes(path: str) -> Vec<u8> fails { ProcIo }
+    fn list_names(dir: str) -> Vec<str> fails { ProcIo }
+    fn read_link(dir: str, name: str) -> str fails { ProcIo }
+    fn read_dir_links(dir: str) -> Vec<str> fails { ProcIo }
+}
+
+pub layer ProcFs.Live: ProcFs needs { std.sys.Fs, std.os.Libc } {
+    fn read_bytes(path: str) -> Vec<u8> fails { ProcIo } {
+        try { std.sys.Fs.read(path)? } catch {
+            err => fail ProcIo { detail: "${path}: ${err}" },
+        }
+    }
+
+    fn list_names(dir: str) -> Vec<str> fails { ProcIo } {
+        let entries = try { std.sys.Fs.list(dir)? } catch {
+            err => fail ProcIo { detail: "${dir}: ${err}" },
+        }
+        [entry.name.clone() for entry in entries]
+    }
+
+    fn read_link(dir: str, name: str) -> str fails { ProcIo } {
+        let fd = open_proc_dir(dir)?
+        defer std.os.DirFd.close_quiet(move fd)
+
+        let buf: [u8; 4096] = [0; 4096]
+        let n = try { std.os.readlinkat(fd, name, mut buf)? } catch {
+            err => fail ProcIo { detail: "${dir}/${name}: ${err.message()}" },
+        }
+        decode_link_utf8(dir, name, buf[0..n])?
+    }
+
+    fn read_dir_links(dir: str) -> Vec<str> fails { ProcIo } {
+        let fd = open_proc_dir(dir)?
+        defer std.os.DirFd.close_quiet(move fd)
+
+        let entries = try { fd.list_dir()? } catch {
+            err => fail ProcIo { detail: "${dir}: ${err.message()}" },
+        }
+        let out: Vec<str> = Vec.with_capacity(entries.len())
+        let buf: [u8; 4096] = [0; 4096]
+
+        for entry in entries {
+            let n = try { std.os.readlinkat(fd, entry.name, mut buf)? } catch {
+                std.os.Errno { .. } => continue,
+            }
+            let target = try { std.text.from_utf8_slice(buf[0..n])? } catch {
+                std.Malformed { .. } => continue,
+            }
+            out.push(move target)
+        }
+        out
+    }
+}
+
+priv fn open_proc_dir(dir: str) -> std.os.DirFd needs { std.os.Libc } fails { ProcIo } {
+    try { std.os.DirFd.open_dir(dir)? } catch {
+        err => fail ProcIo { detail: "${dir}: ${err.message()}" },
+    }
+}
+
+priv fn decode_link_utf8(dir: str, name: str, bytes: [u8]) -> str fails { ProcIo } {
+    try { std.text.from_utf8_slice(bytes)? } catch {
+        std.Malformed { .. } => fail ProcIo { detail: "${dir}/${name}: invalid utf-8" },
+    }
+}

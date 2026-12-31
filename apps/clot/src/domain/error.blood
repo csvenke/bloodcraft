@@ -1,0 +1,13 @@
+namespace clot
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+    InvalidPort { raw: str },
+    NoListeners,
+    PortNotFound { port: u16 },
+    PortHidden { port: u16 },
+    Cancelled,
+    PermissionDenied { pid: u32 },
+    SignalFailed { pid: u32, detail: str },
+}

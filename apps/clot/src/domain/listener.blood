@@ -1,0 +1,158 @@
+namespace clot
+
+@derive(Copy, Eq, Show)
+pub enum Signal {
+    Term,
+    Kill,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SignalResult {
+    Signaled,
+    AlreadyExited,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ScanScope {
+    CurrentUser,
+    AllUsers,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    List,
+    PrintPid,
+    SendSignal(Signal),
+}
+
+@derive(Eq, Show)
+pub struct Listener {
+    pub port: u16,
+    pub addr: str,
+    pub pid: u32,
+    pub uid: Option<u32> = .None,
+    pub name: str,
+    pub cmdline: str = "",
+    pub cwd: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+pub struct ScanReport {
+    pub listeners: Vec<Listener> = [],
+    pub hidden_ports: Vec<u16> = [],
+}
+
+@derive(Eq, Show)
+pub enum SignalOutcome {
+    Signaled,
+    AlreadyExited,
+    Failed(Error),
+}
+
+@derive(Eq, Show)
+pub struct SignalAttempt {
+    pub listener: Listener,
+    pub signal: Signal,
+    pub outcome: SignalOutcome,
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Listed(Vec<Listener>),
+    PrintedPids(Vec<u32>),
+    Signaled(Vec<SignalAttempt>),
+}
+
+pub fn parse_ports(raw_ports: [str]) -> Vec<u16> fails { Error } {
+    let out: Vec<u16> = Vec.with_capacity(raw_ports.len())
+    for raw in raw_ports {
+        out.push(parse_port(raw)?)
+    }
+    out
+}
+
+pub fn parse_port(raw: str) -> u16 fails { Error } {
+    let trimmed = raw.trim()
+    let digits = if trimmed.starts_with(":") {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    if digits.is_empty() {
+        fail .InvalidPort { raw: raw.clone() }
+    }
+    let val = try { std.num.parse_u64(digits)? } catch {
+        _ => fail .InvalidPort { raw: raw.clone() },
+    }
+    if val == 0 || val > 65535 {
+        fail .InvalidPort { raw: raw.clone() }
+    }
+    val.to_u16()
+}
+
+/// Sorts listeners by (port, pid, addr) and merges dual-stack wildcard binds (`0.0.0.0` + `::` -> `*`).
+pub fn dedupe_and_sort_listeners(move listeners: Vec<Listener>) -> Vec<Listener> {
+    listeners.sort_by { a, b => compare_listeners(a, b) }
+    let out: Vec<Listener> = Vec.with_capacity(listeners.len())
+    let current: Option<Listener> = .None
+
+    for item in listeners {
+        match move current {
+            .Some(prev) => {
+                if prev.port == item.port && prev.pid == item.pid {
+                    current = .Some(merge_listener_address(move prev, item.addr))
+                } else {
+                    out.push(move prev)
+                    current = .Some(item.clone())
+                }
+            },
+            .None => {
+                current = .Some(item.clone())
+            },
+        }
+    }
+
+    if move current is .Some(last) {
+        out.push(move last)
+    }
+    out
+}
+
+priv fn merge_listener_address(move prev: Listener, next_addr: str) -> Listener {
+    let merged_addr = merge_dual_stack_address(prev.addr, next_addr)
+    Listener {
+        port: prev.port,
+        addr: merged_addr,
+        pid: prev.pid,
+        uid: prev.uid,
+        name: prev.name,
+        cmdline: prev.cmdline,
+        cwd: prev.cwd,
+    }
+}
+
+priv fn merge_dual_stack_address(a: str, b: str) -> str {
+    if a == b {
+        return a.clone()
+    }
+    if (a == "0.0.0.0" && b == "::") || (a == "::" && b == "0.0.0.0") {
+        return "*"
+    }
+    a.clone()
+}
+
+priv fn compare_listeners(a: Listener, b: Listener) -> Ordering {
+    if a.port != b.port {
+        return a.port.cmp(b.port)
+    }
+    if a.pid != b.pid {
+        return a.pid.cmp(b.pid)
+    }
+    if a.addr < b.addr {
+        return .Less
+    }
+    if a.addr > b.addr {
+        return .Greater
+    }
+    .Equal
+}

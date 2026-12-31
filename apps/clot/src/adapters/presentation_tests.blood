@@ -1,0 +1,35 @@
+namespace clot
+
+test "shorten_home_path replaces home prefix with tilde" {
+    assert shorten_home_path("/home/chsv/repos/bloodworks", .Some("/home/chsv")) == "~/repos/bloodworks"
+    assert shorten_home_path("/home/chsv/repos/bloodworks", .Some("/home/chsv/")) == "~/repos/bloodworks"
+    assert shorten_home_path("/home/chsv", .Some("/home/chsv")) == "~"
+    assert shorten_home_path("/home/chsv2/app", .Some("/home/chsv")) == "/home/chsv2/app"
+    assert shorten_home_path("/var/www", .Some("/home/chsv")) == "/var/www"
+    assert shorten_home_path("/home/chsv/app", .None) == "/home/chsv/app"
+}
+
+test "picker and table formatters align columns and format signal lines" {
+    let listener = Listener {
+        port: 3000u16,
+        addr: "127.0.0.1",
+        pid: 1234u32,
+        name: "node",
+        cmdline: "node server.js",
+        cwd: .Some("/home/chsv/repos/app"),
+    }
+    assert format_picker_label(listener) == ":3000  node (1234)"
+    assert format_picker_detail(listener, .Some("/home/chsv")) == "~/repos/app — node server.js"
+    assert format_signaled_line(listener, .Term) == "clotted node (pid 1234) on :3000 with SIGTERM"
+    assert format_signaled_line(listener, .Kill) == "clotted node (pid 1234) on :3000 with SIGKILL"
+    assert format_already_exited_line(listener) == "pid 1234 (node) on :3000 already exited"
+
+    let listeners = [
+        Listener { port: 80u16, addr: "0.0.0.0", pid: 42u32, name: "caddy", cwd: .Some("/srv") },
+        Listener { port: 5173u16, addr: "127.0.0.1", pid: 12345u32, name: "vite", cmdline: "vite --port 5173" },
+    ]
+    assert format_listener_table(listeners, .None) == [
+        ":80    42     caddy  /srv",
+        ":5173  12345  vite   vite --port 5173",
+    ]
+}

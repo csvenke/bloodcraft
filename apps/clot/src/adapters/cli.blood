@@ -1,0 +1,176 @@
+namespace clot
+
+/// Driving CLI adapter: parses flags, invokes `clot_ports`, and formats outcomes to stdio.
+pub fn run_cli(args: [str], version: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    PortScanner,
+    PortPicker,
+    ProcessSignaler,
+} {
+    let command = try { parse_cli_command(args)? } catch {
+        usage => return cli.report(move usage),
+    }
+    execute_cli_command(move command, version)
+}
+
+@derive(Eq, Show)
+priv enum CliCommand {
+    PrintVersion,
+    Clot { raw_ports: Vec<str>, scope: ScanScope, action: Action },
+}
+
+priv fn execute_cli_command(move command: CliCommand, version: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    PortScanner,
+    PortPicker,
+    ProcessSignaler,
+} {
+    match move command {
+        .PrintVersion => write_stdout_line(version),
+        .Clot { raw_ports, scope, action } => run_clot_command(raw_ports.view_of(), scope, action),
+    }
+}
+
+priv fn run_clot_command(
+    raw_ports: [str],
+    scope: ScanScope,
+    action: Action,
+) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    PortScanner,
+    PortPicker,
+    ProcessSignaler,
+} {
+    let ports = try { parse_ports(raw_ports)? } catch {
+        err => return report_error(err),
+    }
+    let outcome = try { clot_ports(ports.view_of(), scope, action)? } catch {
+        err => return report_error(err),
+    }
+    render_outcome(move outcome, std.sys.Env.var("HOME"))
+}
+
+priv fn render_outcome(move outcome: Outcome, home: Option<str>) -> u8 needs { std.sys.Stdio } {
+    match move outcome {
+        .Listed(listeners) => write_stdout_lines(format_listener_table(listeners.view_of(), home).view_of()),
+        .PrintedPids(pids) => {
+            let lines = ["${pid}" for pid in pids]
+            write_stdout_lines(lines.view_of())
+        },
+        .Signaled(attempts) => render_signal_attempts(attempts.view_of()),
+    }
+}
+
+priv fn render_signal_attempts(attempts: [SignalAttempt]) -> u8 needs { std.sys.Stdio } {
+    let lines: Vec<str> = []
+    let errors: Vec<str> = []
+
+    for attempt in attempts {
+        match attempt.outcome {
+            .Signaled => lines.push(format_signaled_line(attempt.listener, attempt.signal)),
+            .AlreadyExited => lines.push(format_already_exited_line(attempt.listener)),
+            .Failed(err) => errors.push(format_error(err)),
+        }
+    }
+
+    let rc = write_stdout_lines(lines.view_of())
+    for err in errors {
+        std.sys.Stdio.eprintln(err)
+    }
+
+    if rc != 0u8 || !errors.is_empty() {
+        1u8
+    } else {
+        0u8
+    }
+}
+
+priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
+    let parsed = cli.parse_spec<CliArgs>(clot_cli_spec(), args)?
+    if parsed.version {
+        return .PrintVersion
+    }
+
+    let scope = if parsed.all { ScanScope.AllUsers } else { ScanScope.CurrentUser }
+    let action = clot_action_from_flags(parsed.list, parsed.print_pid, parsed.force)
+    .Clot { raw_ports: parsed.ports, scope, action }
+}
+
+priv fn clot_action_from_flags(list: bool, print_pid: bool, force: bool) -> Action {
+    if list {
+        return .List
+    }
+    if print_pid {
+        return .PrintPid
+    }
+    if force {
+        .SendSignal(.Kill)
+    } else {
+        .SendSignal(.Term)
+    }
+}
+
+priv fn format_error(err: Error) -> str {
+    match err {
+        .Io { detail } => detail.clone(),
+        .InvalidPort { raw } => "invalid port: ${raw}",
+        .NoListeners => "no listening TCP ports found",
+        .PortNotFound { port } => "no process listening on port ${port}",
+        .PortHidden { port } => "port ${port} is listening, but its process is not readable (try sudo)",
+        .Cancelled => "no port selected",
+        .PermissionDenied { pid } => "permission denied signaling pid ${pid}",
+        .SignalFailed { pid, detail } => "failed to signal pid ${pid}: ${detail}",
+    }
+}
+
+priv fn report_error(err: Error) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(format_error(err))
+    1u8
+}
+
+priv fn write_stdout_lines(lines: [str]) -> u8 needs { std.sys.Stdio } {
+    for line in lines {
+        let rc = write_stdout_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+priv fn write_stdout_line(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${line}\n")?
+        0u8
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("${err}")
+            1u8
+        },
+    }
+}
+
+@derive(cli.Command)
+priv struct CliArgs {
+    @cli.Command(short: "v", help: "print version")
+    version: bool,
+    @cli.Command(short: "f", help: "force kill with SIGKILL instead of SIGTERM")
+    force: bool,
+    @cli.Command(short: "l", help: "list listening TCP ports")
+    list: bool,
+    @cli.Command(short: "p", help: "print selected PID instead of killing")
+    print_pid: bool,
+    @cli.Command(short: "a", help: "include other users' processes when readable (e.g. with sudo)")
+    all: bool,
+    @cli.Command(positional: true, value_name: "PORT", help: "TCP port(s) to clot directly")
+    ports: Vec<str>,
+}
+
+priv fn clot_cli_spec() -> cli.Spec {
+    let spec = cli.root("clot", "Find and kill processes holding TCP ports")
+    cli.Command.spec<CliArgs>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["clot [options] [port...]"])
+}

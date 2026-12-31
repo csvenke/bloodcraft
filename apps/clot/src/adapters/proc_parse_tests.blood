@@ -1,24 +1,6 @@
 namespace clot
 
-priv fn to_hex_4(v: u16) -> str {
-    let digits = b"0123456789ABCDEF"
-    let out = std.bytes.Bytes.with_capacity(4)
-    out.push_byte(digits[((v / 4096u16) % 16u16).to_u64()])
-    out.push_byte(digits[((v / 256u16) % 16u16).to_u64()])
-    out.push_byte(digits[((v / 16u16) % 16u16).to_u64()])
-    out.push_byte(digits[(v % 16u16).to_u64()])
-    out.to_str() ?? "0000"
-}
-
-priv fn to_hex_2(v: u8) -> str {
-    let digits = b"0123456789ABCDEF"
-    let out = std.bytes.Bytes.with_capacity(2)
-    out.push_byte(digits[(v / 16u8).to_u64()])
-    out.push_byte(digits[(v % 16u8).to_u64()])
-    out.to_str() ?? "00"
-}
-
-test "hex and port parsers handle lowercase, whitespace, and malformed inputs" {
+test "hex parsers handle lowercase and malformed inputs" {
     assert parse_hex_u16("0bb8") == .Some(3000u16)
     assert parse_hex_u16("0000") == .Some(0u16)
     assert parse_hex_u16("BB8").is_none()
@@ -26,12 +8,6 @@ test "hex and port parsers handle lowercase, whitespace, and malformed inputs" {
 
     assert parse_ipv4_hex("0100007").is_none()
     assert parse_ipv4_hex("ZZZZZZZZ").is_none()
-
-    assert parse_port(" 8080 ")? == 8080u16
-    assert (try parse_port("0")) is .Err(.InvalidPort)
-    assert (try parse_port("65536")) is .Err(.InvalidPort)
-    assert (try parse_port("abc")) is .Err(.InvalidPort)
-    assert (try parse_port(":")) is .Err(.InvalidPort)
 }
 
 test "parse_ipv6_hex decodes wildcard, loopback, mapped, and general addresses" {
@@ -159,4 +135,22 @@ test "verify: parse_proc_net_tcp filters non-LISTEN and zero-inode entries acros
         .Pass
     }
     proof.assert_ok()
+}
+
+priv fn to_hex_4(v: u16) -> str {
+    let digits = b"0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(4)
+    out.push_byte(digits[((v / 4096u16) % 16u16).to_u64()])
+    out.push_byte(digits[((v / 256u16) % 16u16).to_u64()])
+    out.push_byte(digits[((v / 16u16) % 16u16).to_u64()])
+    out.push_byte(digits[(v % 16u16).to_u64()])
+    out.to_str() ?? "0000"
+}
+
+priv fn to_hex_2(v: u8) -> str {
+    let digits = b"0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(2)
+    out.push_byte(digits[(v / 16u8).to_u64()])
+    out.push_byte(digits[(v % 16u8).to_u64()])
+    out.to_str() ?? "00"
 }

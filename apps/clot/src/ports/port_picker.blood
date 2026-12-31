@@ -1,0 +1,5 @@
+namespace clot
+
+pub service PortPicker {
+    fn pick_listener(listeners: [Listener]) -> Option<Listener> fails { Error }
+}
