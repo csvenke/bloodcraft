@@ -25,3 +25,20 @@ test "resolve_setup_target handles global, local, custom dir, and missing HOME" 
     assert (try resolve_setup_target(SetupOptions {}, "/work", .None)).is_err()
     assert (try resolve_setup_target(SetupOptions { dir: .Some("   ") }, "/work", .Some("/home/u"))).is_err()
 }
+
+test "decide_skill_sync and upsert_skill_record handle up_to_date, safe update, and local edits" {
+    let h_old = skill_content_hash("old skill")
+    let h_new = skill_content_hash("new skill")
+    let h_edit = skill_content_hash("custom user edit")
+
+    assert decide_skill_sync(h_new, h_old, h_new) == .UpToDate
+    assert decide_skill_sync(h_old, h_old, h_new) == .UpdateSafe
+    assert decide_skill_sync(h_edit, h_old, h_new) == .LocallyModified
+
+    let state = SkillSyncState {}
+    upsert_skill_record(mut state, "/skills/ops/SKILL.md", h_old, "2026-12-31T10:00:00Z")
+    assert find_skill_record_hash(state, "/skills/ops/SKILL.md") == .Some(h_old)
+    upsert_skill_record(mut state, "/skills/ops/SKILL.md", h_new, "2026-12-31T11:00:00Z")
+    assert state.installed.len() == 1
+    assert find_skill_record_hash(state, "/skills/ops/SKILL.md") == .Some(h_new)
+}

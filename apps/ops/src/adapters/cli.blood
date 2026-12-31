@@ -233,6 +233,12 @@ pub fn run_cli(args: [str], cwd: str, version: str) -> u8 needs {
         return 1u8
     }
 
+    if should_auto_sync_skills(parsed) {
+        for notice in auto_sync_installed_skills() {
+            std.sys.Stdio.eprintln(notice)
+        }
+    }
+
     let json_mode = wants_json(parsed)
     let out = try { dispatch(move parsed, cwd)? } catch {
         err => {
@@ -439,6 +445,13 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
                 },
             }
         },
+    }
+}
+
+priv fn should_auto_sync_skills(cmd: Cli) -> bool {
+    match cmd {
+        .Default { .. } | .Skill | .Setup { .. } => false,
+        _ => true,
     }
 }
 

@@ -33,6 +33,14 @@ pub layer Host.Live: Host needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         std.sys.Env.var("HOME")
     }
 
+    fn auto_sync_disabled() -> bool {
+        if std.sys.Env.var("OPS_NO_AUTO_SYNC") is .Some(raw) {
+            let trimmed = raw.trim()
+            return !trimmed.is_empty() && trimmed != "0"
+        }
+        false
+    }
+
     fn read_input(path: str) -> str fails { Error } {
         if path == "-" {
             let bytes = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? } catch {
@@ -46,6 +54,24 @@ pub layer Host.Live: Host needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
             std.sys.IoError { kind, path: p } => fail .Io { detail: "failed to read ${p}: ${kind}" },
             std.Malformed { at } => fail .Io { detail: "invalid UTF-8 in ${path} at byte ${at}" },
         }
+    }
+
+    fn read_regular_file(path: str) -> Option<str> fails { Error } {
+        let st_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+            std.sys.IoError { kind: .NotFound, .. } => .None,
+            e => fail .Io { detail: "failed to inspect ${path}: ${e}" },
+        }
+        let .Some(st) = st_opt else {
+            return .None
+        }
+        if !(st.kind is .File) {
+            return .None
+        }
+        let text = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { kind, path: p } => fail .Io { detail: "failed to read ${p}: ${kind}" },
+            std.Malformed { at } => fail .Io { detail: "invalid UTF-8 in ${path} at byte ${at}" },
+        }
+        .Some(text)
     }
 
     fn file_exists(path: str) -> bool {

@@ -23,7 +23,7 @@ ops setup --local
 ops setup --dry-run
 ```
 
-All any AI coding harness needs is `ops` on `PATH` and its installed `SKILL.md`.
+All any AI coding harness needs is `ops` on `PATH` and its installed `SKILL.md`. After `ops setup`, normal `ops` commands automatically keep unmodified `SKILL.md` files in sync when the binary is upgraded (symlinks and locally edited files are never overwritten; set `OPS_NO_AUTO_SYNC=1` to disable).
 
 ## Core Workflow
 
