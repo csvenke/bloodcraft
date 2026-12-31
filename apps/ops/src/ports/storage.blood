@@ -1,0 +1,31 @@
+namespace ops
+
+pub service MissionStore {
+    fn allocate_mission(date_prefix: str, slug: str) -> (str, str) fails { Error }
+    fn save_state(mission_dir: str, state: MissionState) fails { Error }
+    fn write_plan(mission_dir: str, content: str) fails { Error }
+    fn write_debrief(mission_dir: str, content: str) fails { Error }
+    fn debrief_path(mission_dir: str) -> str
+    fn read_debrief(mission_dir: str) -> Option<str> fails { Error }
+    fn write_gate_log(mission_dir: str, rel_log_path: str, entry: GateLogEntry) fails { Error }
+    fn list_missions() -> Vec<StoredMission> fails { Error }
+    fn find_active_for_worktree(worktree: str) -> Option<StoredMission> fails { Error }
+    fn resolve_mission(query: str) -> StoredMission fails { Error }
+    fn list_log_files(mission_dir: str) -> Vec<str> fails { Error }
+    fn read_log_file(mission_dir: str, log_name: str) -> str fails { Error }
+    fn load_global_memory() -> GlobalMemory fails { Error }
+    fn save_global_memory(mem: GlobalMemory) fails { Error }
+    fn load_repo_memory(repo: str) -> RepoMemory fails { Error }
+    fn save_repo_memory(mem: RepoMemory) fails { Error }
+}
+
+pub service Host {
+    fn now_rfc3339() -> str
+    fn today_utc_date() -> str
+    fn detect_session_id(explicit: Option<str>) -> Option<str>
+    fn home_dir() -> Option<str>
+    fn read_input(path: str) -> str fails { Error }
+    fn file_exists(path: str) -> bool
+    fn hash_worktree_files(worktree: str, head: str, status: [str], sorted_files: [str]) -> str fails { Error }
+    fn install_skill_file(target: str, content: str, dry_run: bool, force: bool) -> SetupResult fails { Error }
+}

@@ -1,0 +1,43 @@
+namespace ops
+
+test "install_skill installs, respects dry-run, refuses overwrite without --force, and overwrites with --force" {
+    let env = std.sys.EnvMap.from([("HOME", "/home/tester")])?
+    provide { std.sys.MemFs(), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Clock.Fixed, Host.Live } {
+        let opts = SetupOptions { dir: .Some("/skills"), dry_run: true }
+        let dry = install_skill(opts, "/work")?
+        assert dry.target_path == "/skills/ops/SKILL.md"
+        assert dry.action == "would_install"
+        assert !std.sys.Fs.exists("/skills/ops/SKILL.md")?
+
+        let first = install_skill(SetupOptions { dir: .Some("/skills") }, "/work")?
+        assert first.action == "installed"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+
+        let blocked: Result<SetupResult, Error> = try install_skill(
+            SetupOptions { dir: .Some("/skills") },
+            "/work",
+        )
+        assert blocked is .Err(.TargetExists { kind: "file", .. })
+
+        let dry_force = install_skill(
+            SetupOptions { dir: .Some("/skills"), dry_run: true, force: true },
+            "/work",
+        )?
+        assert dry_force.action == "would_overwrite"
+
+        std.sys.write_text("/skills/ops/SKILL.md", "old")?
+        let second = install_skill(
+            SetupOptions { dir: .Some("/skills"), force: true },
+            "/work",
+        )?
+        assert second.action == "overwritten"
+        assert std.sys.Fs.read_text("/skills/ops/SKILL.md")? == "${EMBEDDED_SKILL_MD}\n"
+
+        std.sys.Fs.make_dir_all("/dir-target/ops/SKILL.md")?
+        let dir_err: Result<SetupResult, Error> = try install_skill(
+            SetupOptions { dir: .Some("/dir-target"), force: true },
+            "/work",
+        )
+        assert dir_err is .Err(.TargetExists { kind: "directory", .. })
+    }
+}

@@ -1,0 +1,25 @@
+namespace ops
+
+test "embedded skill is concise, frontmattered, and references core ops workflow" {
+    assert EMBEDDED_SKILL_MD.starts_with("---\nname: ops\n")
+    assert EMBEDDED_SKILL_MD.contains("ops status --json")
+    assert EMBEDDED_SKILL_MD.contains("ops recall --repo")
+    assert EMBEDDED_SKILL_MD.contains("ops learn")
+    assert EMBEDDED_SKILL_MD.contains("ops tree-hash")
+    assert EMBEDDED_SKILL_MD.contains("sap sw")
+    let line_count = EMBEDDED_SKILL_MD.lines().len()
+    assert line_count >= 50u64 && line_count <= 110u64
+}
+
+test "resolve_setup_target handles global, local, custom dir, and missing HOME" {
+    assert resolve_setup_target(SetupOptions {}, "/work", .Some("/home/u"))?
+        == "/home/u/.agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { local: true }, "/work/repo", .Some("/home/u"))?
+        == "/work/repo/.agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { local: true }, ".", .None)?
+        == ".agents/skills/ops/SKILL.md"
+    assert resolve_setup_target(SetupOptions { dir: .Some("/custom/skills") }, "/work", .None)?
+        == "/custom/skills/ops/SKILL.md"
+    assert (try resolve_setup_target(SetupOptions {}, "/work", .None)).is_err()
+    assert (try resolve_setup_target(SetupOptions { dir: .Some("   ") }, "/work", .Some("/home/u"))).is_err()
+}

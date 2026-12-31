@@ -1,0 +1,15 @@
+namespace ops
+
+@derive(Eq, Show)
+pub struct GateExecResult {
+    pub exit_code: Option<u8>,
+    pub signal: Option<u8>,
+    pub timed_out: bool,
+    pub elapsed_ms: u64,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+pub service GateRunner {
+    fn run_gate(worktree: str, command: str, timeout_sec: u64) -> GateExecResult fails { Error }
+}

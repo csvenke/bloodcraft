@@ -4,24 +4,6 @@ priv const NS_PER_SEC: u64 = 1000000000u64
 priv const DRAIN_TIMEOUT_NS: u64 = 20000000u64
 priv const MAX_RUNNER_TIMEOUT_SEC: u64 = 86400u64
 
-@derive(Eq, Show)
-pub struct GateExecResult {
-    pub exit_code: Option<u8>,
-    pub signal: Option<u8>,
-    pub timed_out: bool,
-    pub elapsed_ms: u64,
-    pub stdout: str,
-    pub stderr: str,
-}
-
-pub service GateRunner {
-    fn run_gate(worktree: str, command: str, timeout_sec: u64) -> GateExecResult fails { Error }
-}
-
-priv fn drain_stream_lossy(bytes: std.bytes.Bytes) -> str {
-    std.text.from_utf8_lossy(bytes.view_of())
-}
-
 pub layer GateRunner.Live: GateRunner needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
     fn run_gate(worktree: str, command: str, timeout_sec: u64) -> GateExecResult fails { Error } {
         let cmd = std.sys.shell_command(command)
@@ -118,4 +100,8 @@ pub layer GateRunner.Live: GateRunner needs { std.sys.Env, std.sys.Process, std.
             stderr: drain_stream_lossy(err_buf),
         }
     }
+}
+
+priv fn drain_stream_lossy(bytes: std.bytes.Bytes) -> str {
+    std.text.from_utf8_lossy(bytes.view_of())
 }

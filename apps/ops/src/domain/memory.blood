@@ -1,0 +1,578 @@
+namespace ops
+
+pub const MEMORY_SCHEMA_VERSION: u64 = 1u64
+priv const MIN_SUGGESTED_TIMEOUT_SEC: u64 = 60u64
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum MemoryScope {
+    Repo,
+    Global,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum LessonKind {
+    Gotcha,
+    ReviewPattern,
+    Decision,
+    Convention,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum LessonStatus {
+    Active,
+    Superseded,
+    Forgotten,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct Lesson {
+    pub id: str,
+    pub scope: MemoryScope,
+    pub kind: LessonKind,
+    pub summary: str,
+    @std.Json(omit_empty)
+    pub detail: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub paths: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub tags: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub source_mission: Option<str> = .None,
+    pub status: LessonStatus = .Active,
+    @std.Json(omit_empty)
+    pub superseded_by: Option<str> = .None,
+    pub created_at: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct GateStat {
+    pub name: str,
+    pub command: str,
+    pub runs: u64,
+    pub passes: u64,
+    pub timeouts: u64,
+    pub baseline_failures: u64,
+    pub last_elapsed_ms: u64,
+    pub max_elapsed_ms: u64,
+    pub suggested_timeout_sec: u64,
+    pub last_run_at: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct PathHotspot {
+    pub path: str,
+    pub reworks: u64,
+    pub parks: u64,
+    pub last_seen_at: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct RepoMemory {
+    pub schema_version: u64 = MEMORY_SCHEMA_VERSION,
+    pub repo: str,
+    @std.Json(omit_empty)
+    pub gate_stats: Vec<GateStat> = [],
+    @std.Json(omit_empty)
+    pub path_hotspots: Vec<PathHotspot> = [],
+    @std.Json(omit_empty)
+    pub lessons: Vec<Lesson> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct GlobalMemory {
+    pub schema_version: u64 = MEMORY_SCHEMA_VERSION,
+    @std.Json(omit_empty)
+    pub lessons: Vec<Lesson> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct RecallResult {
+    @std.Json(omit_empty)
+    pub repo: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub lessons: Vec<Lesson> = [],
+    @std.Json(omit_empty)
+    pub gate_stats: Vec<GateStat> = [],
+    @std.Json(omit_empty)
+    pub path_hotspots: Vec<PathHotspot> = [],
+}
+
+pub struct NewLessonInput {
+    pub scope: MemoryScope,
+    pub kind: LessonKind,
+    pub summary: str,
+    pub detail: Option<str> = .None,
+    pub paths: Vec<str> = [],
+    pub tags: Vec<str> = [],
+    pub source_mission: Option<str> = .None,
+    pub supersedes: Option<str> = .None,
+    pub now: str,
+}
+
+pub fn lesson_kind_label(kind: LessonKind) -> str {
+    match kind {
+        .Gotcha => "gotcha",
+        .ReviewPattern => "review_pattern",
+        .Decision => "decision",
+        .Convention => "convention",
+    }
+}
+
+pub fn parse_lesson_kind(raw: str) -> LessonKind fails { Error } {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "gotcha" => .Gotcha,
+        "review_pattern" | "review-pattern" => .ReviewPattern,
+        "decision" => .Decision,
+        "convention" => .Convention,
+        other => fail .InvalidArgument {
+            detail: "unknown lesson kind '${other}' (expected: gotcha, review_pattern, decision, convention)",
+        },
+    }
+}
+
+pub fn repo_memory_key(repo: str) -> str {
+    let norm = normalize_dir_path(repo)
+    let digest = std.hash.blake3(std.bytes.of_str(norm).view_of())
+    let hex = std.enc.hex_str(digest)
+    let short_hash = hex[0..12u64].clone()
+
+    let raw_base = norm.clone()
+    let parts = norm.split("/")
+    if !parts.is_empty() {
+        let last = parts[parts.len() - 1u64]
+        if !last.is_empty() {
+            raw_base = last.clone()
+        }
+    }
+    let clean = ""
+    let lower = std.text.ascii_lower_str(raw_base)
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            clean.push(lower[i..i + 1u64])
+        } else if !clean.is_empty() && !clean.ends_with("-") {
+            clean.push("-")
+        }
+    }
+    let slug = if clean.is_empty() { "repo" } else { clean }
+    "${slug}-${short_hash}"
+}
+
+pub fn compute_suggested_timeout_sec(max_elapsed_ms: u64, timeouts: u64) -> u64 {
+    let doubled_sec = ((max_elapsed_ms + 999u64) / 1000u64) * 2u64
+    let base = if doubled_sec < MIN_SUGGESTED_TIMEOUT_SEC {
+        MIN_SUGGESTED_TIMEOUT_SEC
+    } else {
+        doubled_sec
+    }
+    let extra = if timeouts > 0u64 { base / 2u64 } else { 0u64 }
+    let total = base + extra
+    if total > 86400u64 { 86400u64 } else { total }
+}
+
+/// Automatically aggregates factual mission telemetry (gate timings/timeouts and
+/// rework/park path hotspots) into `RepoMemory` on `ops close`.
+pub fn record_mission_telemetry(mut mem: RepoMemory, state: MissionState, now: str) {
+    for run in state.baseline {
+        update_gate_stat(mut mem.gate_stats, run, true, now)
+    }
+    for task in state.tasks {
+        for run in task.last_gate_run {
+            update_gate_stat(mut mem.gate_stats, run, false, now)
+        }
+        let parks = if task.status is .Parked { 1u64 } else { 0u64 }
+        if task.reworks_used > 0u64 || parks > 0u64 {
+            let seen: Set<str> = Set.new()
+            for f in task.files {
+                let prefix = hotspot_prefix_for(f)
+                if seen.insert(prefix.clone()) {
+                    bump_hotspot(mut mem.path_hotspots, prefix, task.reworks_used, parks, now)
+                }
+            }
+        }
+    }
+    for run in state.final_review.last_gate_run {
+        update_gate_stat(mut mem.gate_stats, run, false, now)
+    }
+
+    mem.path_hotspots.sort_by { a, b =>
+        let sa = a.reworks + a.parks
+        let sb = b.reworks + b.parks
+        if sa > sb {
+            return .Less
+        }
+        if sa < sb {
+            return .Greater
+        }
+        if a.path < b.path {
+            return .Less
+        }
+        if a.path > b.path {
+            return .Greater
+        }
+        .Equal
+    }
+}
+
+pub fn new_lesson_id(scope: MemoryScope, summary: str, now: str, existing_count: u64) -> str {
+    let scope_tag = match scope {
+        .Repo => "repo",
+        .Global => "global",
+    }
+    let seed = "${scope_tag}|${now}|${existing_count}|${summary}"
+    let digest = std.hash.blake3(std.bytes.of_str(seed).view_of())
+    let hex = std.enc.hex_str(digest)
+    "mem-${hex[0..10u64]}"
+}
+
+pub fn append_lesson(
+    mut lessons: Vec<Lesson>,
+    input: NewLessonInput,
+) -> Lesson fails { Error } {
+    let summary = input.summary.trim()
+    if summary.is_empty() {
+        fail .InvalidArgument { detail: "--summary must not be empty" }
+    }
+
+    let id = new_lesson_id(input.scope, summary, input.now, lessons.len())
+
+    if input.supersedes is .Some(old_id) {
+        supersede_lesson(mut lessons, old_id, id)?
+    }
+
+    let lesson = Lesson {
+        id,
+        scope: input.scope,
+        kind: input.kind,
+        summary,
+        detail: input.detail.clone(),
+        paths: input.paths.clone(),
+        tags: input.tags.clone(),
+        source_mission: input.source_mission.clone(),
+        status: .Active,
+        superseded_by: .None,
+        created_at: input.now.clone(),
+    }
+    lessons.push(lesson.clone())
+    lesson
+}
+
+pub fn mark_lesson_forgotten(mut lessons: Vec<Lesson>, id: str) -> bool {
+    for i in 0..lessons.len() {
+        if lessons[i].id == id {
+            lessons[i].status = .Forgotten
+            return true
+        }
+    }
+    false
+}
+
+pub fn path_matches(lesson_path: str, query_path: str) -> bool {
+    let lp = trim_trailing_slash(lesson_path)
+    let qp = trim_trailing_slash(query_path)
+    if lp.is_empty() || qp.is_empty() {
+        return false
+    }
+    prefix_matches_boundary(lp, qp) || prefix_matches_boundary(qp, lp)
+}
+
+pub fn rank_lessons(
+    repo_lessons: [Lesson],
+    global_lessons: [Lesson],
+    query: Option<str>,
+    query_paths: [str],
+    limit: u64,
+) -> Vec<Lesson> {
+    let tokens: Vec<str> = match query {
+        .Some(q) => tokenize_lower(q),
+        .None => [],
+    }
+    let has_filter = !tokens.is_empty() || !query_paths.is_empty()
+    let scored: Vec<ScoredLesson> = []
+
+    collect_scored_lessons(mut scored, repo_lessons, tokens.view_of(), query_paths, has_filter)
+    collect_scored_lessons(mut scored, global_lessons, tokens.view_of(), query_paths, has_filter)
+
+    scored.sort_by { a, b =>
+        if a.score > b.score {
+            return .Less
+        }
+        if a.score < b.score {
+            return .Greater
+        }
+        if a.lesson.created_at > b.lesson.created_at {
+            return .Less
+        }
+        if a.lesson.created_at < b.lesson.created_at {
+            return .Greater
+        }
+        if a.lesson.id < b.lesson.id {
+            return .Less
+        }
+        if a.lesson.id > b.lesson.id {
+            return .Greater
+        }
+        .Equal
+    }
+
+    let out: Vec<Lesson> = []
+    let cap = if limit == 0u64 { 8u64 } else { limit }
+    for item in scored {
+        if out.len() >= cap {
+            break
+        }
+        out.push(item.lesson.clone())
+    }
+    out
+}
+
+/// Selects high-signal `Gotcha` and `ReviewPattern` lessons relevant to `changed_files`
+/// for automatic injection into `ops brief --reviewer`.
+pub fn select_review_lessons(
+    repo_lessons: [Lesson],
+    global_lessons: [Lesson],
+    changed_files: [str],
+    limit: u64,
+) -> Vec<Lesson> {
+    let candidates_repo = filter_review_candidates(repo_lessons)
+    let candidates_global = filter_review_candidates(global_lessons)
+    rank_lessons(
+        candidates_repo.view_of(),
+        candidates_global.view_of(),
+        .None,
+        changed_files,
+        limit,
+    )
+}
+
+@derive(Eq, Show)
+priv struct ScoredLesson {
+    pub score: u64,
+    pub lesson: Lesson,
+}
+
+priv fn filter_review_candidates(lessons: [Lesson]) -> Vec<Lesson> {
+    let out: Vec<Lesson> = []
+    for l in lessons {
+        if (l.status is .Active) && (l.kind is .Gotcha || l.kind is .ReviewPattern) {
+            out.push(l.clone())
+        }
+    }
+    out
+}
+
+priv fn collect_scored_lessons(
+    mut scored: Vec<ScoredLesson>,
+    lessons: [Lesson],
+    tokens: [str],
+    query_paths: [str],
+    has_filter: bool,
+) {
+    for l in lessons {
+        if !(l.status is .Active) {
+            continue
+        }
+        let (s, matched) = score_lesson(l, tokens, query_paths, true)
+        if !has_filter || matched {
+            scored.push(ScoredLesson { score: s, lesson: l.clone() })
+        }
+    }
+}
+
+priv fn supersede_lesson(mut lessons: Vec<Lesson>, old_id: str, new_id: str) fails { Error } {
+    for i in 0..lessons.len() {
+        if lessons[i].id == old_id {
+            if !(lessons[i].status is .Active) {
+                fail .InvalidArgument {
+                    detail: "cannot supersede non-active lesson ${old_id}",
+                }
+            }
+            lessons[i].status = .Superseded
+            lessons[i].superseded_by = .Some(new_id.clone())
+            return
+        }
+    }
+    fail .MemoryNotFound { id: old_id.clone() }
+}
+
+priv fn update_gate_stat(mut stats: Vec<GateStat>, run: GateRun, is_baseline: bool, now: str) {
+    let found_idx: Option<u64> = .None
+    for i in 0..stats.len() {
+        if stats[i].name == run.gate {
+            found_idx = .Some(i)
+            break
+        }
+    }
+
+    let is_pass = run.status is .Passed
+    let is_timeout = run.status is .TimedOut
+    let is_base_fail = is_baseline && (run.status is .PreExistingFailure || run.status is .NewFailure)
+
+    if found_idx is .Some(idx) {
+        stats[idx].command = run.command.clone()
+        stats[idx].runs += 1u64
+        if is_pass {
+            stats[idx].passes += 1u64
+        }
+        if is_timeout {
+            stats[idx].timeouts += 1u64
+        }
+        if is_base_fail {
+            stats[idx].baseline_failures += 1u64
+        }
+        stats[idx].last_elapsed_ms = run.elapsed_ms
+        if run.elapsed_ms > stats[idx].max_elapsed_ms {
+            stats[idx].max_elapsed_ms = run.elapsed_ms
+        }
+        stats[idx].suggested_timeout_sec = compute_suggested_timeout_sec(
+            stats[idx].max_elapsed_ms,
+            stats[idx].timeouts,
+        )
+        stats[idx].last_run_at = now.clone()
+    } else {
+        let timeouts = if is_timeout { 1u64 } else { 0u64 }
+        stats.push(GateStat {
+            name: run.gate.clone(),
+            command: run.command.clone(),
+            runs: 1u64,
+            passes: if is_pass { 1u64 } else { 0u64 },
+            timeouts,
+            baseline_failures: if is_base_fail { 1u64 } else { 0u64 },
+            last_elapsed_ms: run.elapsed_ms,
+            max_elapsed_ms: run.elapsed_ms,
+            suggested_timeout_sec: compute_suggested_timeout_sec(run.elapsed_ms, timeouts),
+            last_run_at: now.clone(),
+        })
+    }
+}
+
+priv fn hotspot_prefix_for(file_path: str) -> str {
+    let trimmed = file_path.trim()
+    let parts = trimmed.split("/")
+    if parts.len() <= 1u64 {
+        return trimmed
+    }
+    if parts.len() == 2u64 {
+        return "${parts[0]}/"
+    }
+    "${parts[0]}/${parts[1]}/"
+}
+
+priv fn bump_hotspot(
+    mut hotspots: Vec<PathHotspot>,
+    prefix: str,
+    reworks: u64,
+    parks: u64,
+    now: str,
+) {
+    if prefix.is_empty() {
+        return
+    }
+    for i in 0..hotspots.len() {
+        if hotspots[i].path == prefix {
+            hotspots[i].reworks += reworks
+            hotspots[i].parks += parks
+            hotspots[i].last_seen_at = now.clone()
+            return
+        }
+    }
+    hotspots.push(PathHotspot {
+        path: prefix.clone(),
+        reworks,
+        parks,
+        last_seen_at: now.clone(),
+    })
+}
+
+priv fn trim_trailing_slash(p: str) -> str {
+    let s = p.trim()
+    if s.len() > 1u64 && s.ends_with("/") {
+        return s[0..s.len() - 1u64].clone()
+    }
+    s
+}
+
+priv fn prefix_matches_boundary(prefix: str, path: str) -> bool {
+    if prefix == path {
+        return true
+    }
+    path.starts_with("${prefix}/")
+}
+
+priv fn tokenize_lower(text: str) -> Vec<str> {
+    let lower = std.text.ascii_lower_str(text)
+    let out: Vec<str> = []
+    let cur = ""
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-' {
+            cur.push(lower[i..i + 1u64])
+        } else if !cur.is_empty() {
+            if cur.len() >= 3u64 {
+                out.push(cur.clone())
+            }
+            cur.clear()
+        }
+    }
+    if cur.len() >= 3u64 {
+        out.push(cur)
+    }
+    out
+}
+
+priv fn score_lesson(
+    lesson: Lesson,
+    query_tokens: [str],
+    query_paths: [str],
+    prefer_repo: bool,
+) -> (u64, bool) {
+    let score = 1u64
+    let matched = false
+    if prefer_repo && (lesson.scope is .Repo) {
+        score += 10u64
+    }
+
+    let best_path_bonus = 0u64
+    for qp in query_paths {
+        for lp in lesson.paths {
+            if path_matches(lp, qp) {
+                matched = true
+                let spec = trim_trailing_slash(lp).len()
+                let bonus = 25u64 + (if spec > 40u64 { 40u64 } else { spec })
+                if bonus > best_path_bonus {
+                    best_path_bonus = bonus
+                }
+            }
+        }
+    }
+    score += best_path_bonus
+
+    if !query_tokens.is_empty() {
+        let hay = std.text.ascii_lower_str(lesson.summary)
+        if lesson.detail is .Some(d) {
+            hay.push(" ")
+            hay.push(std.text.ascii_lower_str(d))
+        }
+        for t in lesson.tags {
+            hay.push(" ")
+            hay.push(std.text.ascii_lower_str(t))
+        }
+        for tok in query_tokens {
+            if hay.contains(tok) {
+                matched = true
+                score += 8u64
+            }
+        }
+    }
+
+    (score, matched)
+}

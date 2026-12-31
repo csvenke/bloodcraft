@@ -1,15 +1,6 @@
 namespace ops
 
-test "build_sap_add_args includes optional --type, --detach, and --move flags" {
-    assert build_sap_add_args("my-slug", SapAddOptions {}) == ["add", "my-slug", "-p"]
-    assert build_sap_add_args(
-        "my-slug",
-        SapAddOptions { branch_type: .Some("fix"), detached: true, move_changes: true },
-    ) == ["add", "my-slug", "-p", "--type", "fix", "--detach", "--move"]
-}
-
 test "decide_worktree_policy enforces clean default branch in sap repos and falls back outside sap" {
-    // Non-sap repo gracefully falls back to in-place.
     let non_sap = decide_worktree_policy(
         "/repos/plain",
         .None,
@@ -20,7 +11,6 @@ test "decide_worktree_policy enforces clean default branch in sap repos and fall
     )?
     assert non_sap == .UseInPlace { worktree: "/repos/plain", repo: "/repos/plain" }
 
-    // Clean default branch in sap repo creates isolated worktree.
     let auto_wt = decide_worktree_policy(
         "/repos/app/master",
         .Some("/repos/app"),
@@ -31,7 +21,6 @@ test "decide_worktree_policy enforces clean default branch in sap repos and fall
     )?
     assert auto_wt is .CreateSapWorktree { sap_root: "/repos/app", .. }
 
-    // Dirty tree on default branch refuses without --move/--in-place/--worktree.
     let dirty_err: Result<WorktreeDecision, Error> = try decide_worktree_policy(
         "/repos/app/master",
         .Some("/repos/app"),
@@ -42,7 +31,6 @@ test "decide_worktree_policy enforces clean default branch in sap repos and fall
     )
     assert dirty_err is .Err(.WorktreePolicyBlocked { .. })
 
-    // Clean tree on non-default branch refuses without explicit override.
     let non_def_err: Result<WorktreeDecision, Error> = try decide_worktree_policy(
         "/repos/app/other",
         .Some("/repos/app"),
@@ -53,7 +41,6 @@ test "decide_worktree_policy enforces clean default branch in sap repos and fall
     )
     assert non_def_err is .Err(.WorktreePolicyBlocked { .. })
 
-    // --move allows creating worktree from dirty or non-default worktree.
     let move_ok = decide_worktree_policy(
         "/repos/app/other",
         .Some("/repos/app"),
@@ -64,7 +51,6 @@ test "decide_worktree_policy enforces clean default branch in sap repos and fall
     )?
     assert move_ok is .CreateSapWorktree { sap_root: "/repos/app", .. }
 
-    // --in-place and --worktree bypass sap worktree creation.
     let in_place = decide_worktree_policy(
         "/repos/app/other",
         .Some("/repos/app"),

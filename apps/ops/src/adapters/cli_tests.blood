@@ -46,3 +46,49 @@ test "cli.parse_spec parses all ops subcommands and flags" {
     let mem = cli.parse_spec<Cli>(ops_spec(), ["memory", "forget", "mem-123", "--json"])?
     assert mem is .Memory { action: "forget", id: .Some("mem-123"), json: true, .. }
 }
+
+test "error_code, error_hint, format_error, and to_json_error format CLI errors accurately" {
+    let dir_err = Error.TargetExists { path: "/skills/ops/SKILL.md", kind: "directory" }
+    assert error_code(dir_err) == "target_exists"
+    assert error_hint(dir_err) == .None
+    assert !format_error(dir_err).contains("--force")
+
+    let file_err = Error.TargetExists { path: "/skills/ops/SKILL.md", kind: "file" }
+    assert error_hint(file_err) == .Some("pass --force to overwrite")
+    assert format_error(file_err).contains("--force")
+
+    let rework_err = Error.ReworkBudgetExhausted { target: "task 1", max_reworks: 1u64, hint: "park it" }
+    let json_err = to_json_error(rework_err)
+    assert json_err.error == "rework_budget_exhausted"
+    assert json_err.hint == .Some("park it")
+}
+
+test "run_cli prints version and formats json errors cleanly" {
+    let env = std.sys.EnvMap.from([("XDG_STATE_HOME", "/state"), ("HOME", "/home/tester")])?
+    provide {
+        std.sys.MemFs(),
+        std.sys.Clock.Fixed,
+        std.sys.Stdio.Capture,
+        std.sys.Env.Fixed(move env),
+        MissionStore.Live,
+        Host.Live,
+        TestGit("/repos/plain", "aaaa2222", "main", "main", true, [], [], []),
+        TestSap(false, .None, ""),
+        TestRunner(false, false),
+        TestPicker,
+    } {
+        assert run_cli(["-v"], "/repos/plain", "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+
+        assert run_cli(["status", "--json"], "/repos/plain", "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"error\": \"no_active_mission\"")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["gate", "bogus", "--json"], "/repos/plain", "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"error\": \"invalid_argument\"")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["memory", "bogus", "--json"], "/repos/plain", "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"error\": \"invalid_argument\"")
+    }
+}

@@ -1,0 +1,11 @@
+namespace ops
+
+test "porcelain helpers extract intent-to-add paths including spaced names" {
+    let lines: Vec<str> = [
+        " M src/a.blood",
+        " A src/new file.blood",
+        "?? src/untracked.blood",
+        "A  src/staged.blood",
+    ]
+    assert parse_intent_to_add_from_porcelain(lines.view_of()) == ["src/new file.blood"]
+}

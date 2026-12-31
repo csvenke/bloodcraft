@@ -1,0 +1,6 @@
+namespace ops
+
+pub service Picker {
+    fn pick_mission(missions: [StoredMission]) -> Option<StoredMission> fails { Error }
+    fn pick_log(logs: [str]) -> Option<str> fails { Error }
+}

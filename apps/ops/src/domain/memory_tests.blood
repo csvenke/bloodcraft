@@ -1,0 +1,48 @@
+namespace ops
+
+test "record_mission_telemetry aggregates gate stats and path hotspots" {
+    let state = make_running_state(true)
+    record_baseline(
+        mut state,
+        [
+            GateRun {
+                gate: "lint",
+                command: "nix run .#lint",
+                status: .Passed,
+                exit_code: .Some(0u8),
+                signal: .None,
+                elapsed_ms: 4000u64,
+                log: "logs/b-lint.log",
+                ran_at: "2026-12-31T10:00:00Z",
+            },
+            GateRun {
+                gate: "test",
+                command: "nix run .#test",
+                status: .PreExistingFailure,
+                exit_code: .Some(1u8),
+                signal: .None,
+                elapsed_ms: 45000u64,
+                log: "logs/b-test.log",
+                ran_at: "2026-12-31T10:00:00Z",
+            },
+        ],
+        "2026-12-31T10:00:00Z",
+    )?
+    apply_task_rework(mut state, 1u64, .Some("fix"), [], "2026-12-31T10:01:00Z")?
+    apply_task_park(mut state, 2u64, .Some("blocked"), [], "2026-12-31T10:02:00Z")?
+
+    let mem = RepoMemory { repo: "/repos/app" }
+    record_mission_telemetry(mut mem, state, "2026-12-31T10:05:00Z")
+
+    assert mem.gate_stats.len() == 2
+    assert mem.gate_stats[0].name == "lint"
+    assert mem.gate_stats[0].suggested_timeout_sec == 60u64
+    assert mem.gate_stats[1].name == "test"
+    assert mem.gate_stats[1].baseline_failures == 1u64
+    assert mem.gate_stats[1].suggested_timeout_sec == 90u64
+
+    assert mem.path_hotspots.len() == 1
+    assert mem.path_hotspots[0].path == "src/"
+    assert mem.path_hotspots[0].reworks == 1u64
+    assert mem.path_hotspots[0].parks == 1u64
+}

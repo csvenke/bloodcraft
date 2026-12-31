@@ -1,0 +1,29 @@
+namespace ops
+
+priv fn resolve_worktree_dir(cwd: str, override_wt: Option<str>) -> str needs { Git } fails { Error } {
+    let target = match override_wt {
+        .Some(wt) => wt.clone(),
+        .None => cwd.clone(),
+    }
+    normalize_dir_path(Git.toplevel(target)?)
+}
+
+priv fn resolve_current_repo(cwd: str) -> Option<str> needs { Git, Sap } {
+    let toplevel = match try Git.toplevel(cwd) {
+        .Ok(p) => normalize_dir_path(p),
+        .Err(_) => return .None,
+    }
+    if Sap.is_available() {
+        if Sap.root(toplevel) is .Some(r) {
+            return .Some(normalize_dir_path(r))
+        }
+    }
+    .Some(toplevel)
+}
+
+priv fn require_active_mission(worktree: str) -> StoredMission needs { MissionStore } fails { Error } {
+    let .Some(found) = MissionStore.find_active_for_worktree(worktree)? else {
+        fail .NoActiveMission { worktree: normalize_dir_path(worktree) }
+    }
+    found
+}

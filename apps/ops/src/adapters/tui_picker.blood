@@ -6,31 +6,6 @@ priv const ICON_STOPPED: str = "■"
 priv const ICON_CANCELED: str = "✕"
 priv const ICON_LOG: str = "≡"
 
-pub fn mission_icon(status: MissionStatus) -> str {
-    match status {
-        .Running => ICON_RUNNING,
-        .Completed => ICON_COMPLETED,
-        .Stopped => ICON_STOPPED,
-        .Canceled => ICON_CANCELED,
-    }
-}
-
-pub fn mission_picker_detail(state: MissionState) -> str {
-    let status = mission_status_label(state.status)
-    let verified = 0u64
-    for t in state.tasks {
-        if t.status is .Verified {
-            verified += 1u64
-        }
-    }
-    "${status} · ${verified}/${state.tasks.len()} verified · ${state.branch}"
-}
-
-pub service Picker {
-    fn pick_mission(missions: [StoredMission]) -> Option<StoredMission> fails { Error }
-    fn pick_log(logs: [str]) -> Option<str> fails { Error }
-}
-
 pub layer Picker.Live: Picker needs {
     terminal.HostSys,
     terminal.TermWakeCtlSys,
@@ -77,4 +52,24 @@ pub layer Picker.Live: Picker needs {
             .None => .None,
         }
     }
+}
+
+priv fn mission_icon(status: MissionStatus) -> str {
+    match status {
+        .Running => ICON_RUNNING,
+        .Completed => ICON_COMPLETED,
+        .Stopped => ICON_STOPPED,
+        .Canceled => ICON_CANCELED,
+    }
+}
+
+priv fn mission_picker_detail(state: MissionState) -> str {
+    let status = mission_status_label(state.status)
+    let verified = 0u64
+    for t in state.tasks {
+        if t.status is .Verified {
+            verified += 1u64
+        }
+    }
+    "${status} · ${verified}/${state.tasks.len()} verified · ${state.branch}"
 }

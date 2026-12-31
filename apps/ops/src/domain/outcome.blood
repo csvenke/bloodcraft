@@ -1,0 +1,135 @@
+namespace ops
+
+pub struct GateLogEntry {
+    pub command: str,
+    pub stdout: str,
+    pub stderr: str,
+    pub timed_out: bool,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct InitOutcome {
+    pub id: str,
+    pub mission_dir: str,
+    pub repo: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub branch: str,
+    pub base_commit: str,
+    @std.Json(omit_empty)
+    pub session_id: Option<str> = .None,
+    pub tasks: u64,
+    pub gates: u64,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct TaskReworkBudget {
+    pub id: u64,
+    pub status: TaskStatus,
+    pub reworks_left: u64,
+}
+
+@derive(Eq, Show)
+pub struct StatusReport {
+    pub id: str,
+    pub slug: str,
+    pub status: MissionStatus,
+    pub phase: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub branch: str,
+    pub base_commit: str,
+    pub session_id: Option<str> = .None,
+    pub next_pending_task: Option<u64> = .None,
+    pub tasks: Vec<TaskReworkBudget>,
+    pub final_reworks_left: u64,
+    pub baseline_failures: Vec<str> = [],
+    pub intent_to_add_files: Vec<str> = [],
+    pub guardrail_error: Option<Error> = .None,
+    pub mission_dir: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct GateBatchOutcome {
+    pub mission_id: str,
+    pub mode: str,
+    pub runs: Vec<GateRun>,
+    pub has_new_failure: bool,
+    pub has_timeout: bool,
+    @std.Json(omit_empty)
+    pub warnings: Vec<str> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct TaskActionOutcome {
+    pub mission_id: str,
+    pub target: str,
+    pub action: str,
+    pub phase: str,
+    pub reworks_used: u64,
+    pub max_reworks: u64,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct TreeHashOutcome {
+    pub worktree: str,
+    pub hash: str,
+    @std.Json(omit_empty)
+    pub label: Option<str> = .None,
+    pub action: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct AbortOutcome {
+    pub id: str,
+    pub status: MissionStatus,
+    pub worktree: str,
+    pub closed_at: str,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+pub struct CloseOutcome {
+    pub id: str,
+    pub status: MissionStatus,
+    pub mission_dir: str,
+    pub debrief_path: str,
+    pub debrief_md: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub sap_switch_hint: Option<str> = .None,
+    pub intent_to_add_files: Vec<str> = [],
+    pub telemetry_warning: Option<Error> = .None,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct MissionListItem {
+    pub id: str,
+    pub slug: str,
+    pub status: MissionStatus,
+    pub phase: str,
+    pub repo: str,
+    pub worktree: str,
+    pub branch: str,
+    pub created_at: str,
+}
+
+@derive(Eq, Show)
+pub struct ShowOutcome {
+    pub stored: StoredMission,
+    pub debrief_md: Option<str>,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct ForgetOutcome {
+    pub forgotten: str,
+}
