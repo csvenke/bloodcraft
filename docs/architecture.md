@@ -30,7 +30,7 @@ apps/<name>/src/
 
 - **Single package namespace:** all files under `apps/<name>/src/**` share `namespace <name>` (matching `blood guide style`: internal subfolders keep the parent namespace without a manifest). This avoids cross-file prefix noise while keeping the directory tree explicit.
 - **One file per port:** each external dependency has its own file under `ports/`, making the app's boundary surface visible from a directory listing.
-- **Flat `adapters/`:** keep driving (`cli.blood`) and driven (`<tech>_<port>.blood`) adapters flat inside `adapters/` by default; split into `adapters/driving/` and `adapters/driven/` only if an app grows multiple entrypoints (e.g. CLI + HTTP + TUI).
+- **Flat `adapters/` (fold 3+ sibling drivers):** keep driving (`cli.blood`) and driven (`<tech>_<port>.blood`) adapters flat inside `adapters/` by default. Fold a family of 3 or more sibling drivers into a named subfolder (e.g. `adapters/runners/` in `apps/run`), and split `adapters/driving/` vs `adapters/driven/` only if an app grows multiple entrypoints (e.g. CLI + HTTP + TUI).
 
 ## The Dependency Rule (inward only)
 
