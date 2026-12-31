@@ -38,7 +38,7 @@ priv struct Cli {
 }
 
 priv fn dev_spec() -> cli.Spec {
-    let spec = cli.root("dev", "Effortless project navigation for the terminal")
+    let spec = cli.root("dev", "Fuzzy project switcher and editor launcher")
     cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
     cli.with_usage_lines(move spec, ["dev [options] [path...]"])
 }

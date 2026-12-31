@@ -1,6 +1,6 @@
 # dev
 
-Effortless project navigation for the terminal.
+Fuzzy project switcher and editor launcher.
 
 ## Install
 
