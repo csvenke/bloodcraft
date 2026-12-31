@@ -1,0 +1,80 @@
+namespace ops
+
+pub fn run_tree_hash(
+    cwd: str,
+    worktree_override: Option<str>,
+    save_label: Option<str>,
+    verify_label: Option<str>,
+) -> TreeHashOutcome needs { MissionStore, Host, Git } fails { Error } {
+    if save_label.is_some() && verify_label.is_some() {
+        fail .InvalidArgument { detail: "--save and --verify cannot be combined" }
+    }
+    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let actual = compute_tree_hash(wt)?
+
+    if save_label is .Some(label) {
+        let stored = require_active_mission(wt)?
+        let state = stored.state
+        ensure_running(state)?
+        state.tree_snapshots.insert(label.clone(), actual.clone())
+        state.updated_at = Host.now_rfc3339()
+        MissionStore.save_state(stored.dir, state)?
+        return TreeHashOutcome {
+            worktree: wt,
+            hash: actual,
+            label: .Some(label.clone()),
+            action: "saved",
+        }
+    }
+
+    if verify_label is .Some(label) {
+        let stored = require_active_mission(wt)?
+        let expected = try { stored.state.tree_snapshots.get(label)? } catch {
+            NotFound => fail .InvalidArgument {
+                detail: "no saved tree snapshot named '${label}' (run `ops tree-hash --save ${label}` first)",
+            },
+        }
+        if actual != expected {
+            let status = Git.status_porcelain(wt)?
+            let detail = if status.is_empty() { "tree state changed" } else { std.text.join(status, "; ") }
+            fail .TreeModified { expected, actual, detail }
+        }
+        return TreeHashOutcome {
+            worktree: wt,
+            hash: actual,
+            label: .Some(label.clone()),
+            action: "verified",
+        }
+    }
+
+    TreeHashOutcome {
+        worktree: wt,
+        hash: actual,
+        label: .None,
+        action: "computed",
+    }
+}
+
+/// Computes a deterministic Blake3 digest of the working tree state:
+/// HEAD commit + `git status --porcelain=v1` + sorted contents of all changed and untracked files.
+pub fn compute_tree_hash(worktree: str) -> str needs { Git, Host } fails { Error } {
+    let head = Git.head_commit(worktree)?
+    let status = Git.status_porcelain(worktree)?
+    let changed = Git.changed_files(worktree)?
+    let untracked = Git.untracked_files(worktree)?
+
+    let all_files: Set<str> = Set.new()
+    for f in changed {
+        let _ = all_files.insert(f.clone())
+    }
+    for f in untracked {
+        let _ = all_files.insert(f.clone())
+    }
+    let sorted_files: Vec<str> = []
+    for f in all_files.items_view() {
+        sorted_files.push(f.clone())
+    }
+    sorted_files.sort()
+
+    Host.hash_worktree_files(worktree, head, status.view_of(), sorted_files.view_of())?
+}

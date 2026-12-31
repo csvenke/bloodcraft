@@ -1,0 +1,379 @@
+namespace ops
+
+pub layer MissionStore.Live: MissionStore needs { std.sys.Env, std.sys.Fs } {
+    fn allocate_mission(date_prefix: str, slug: str) -> (str, str) fails { Error } {
+        allocate_mission_dir(missions_root()?, date_prefix, slug)?
+    }
+
+    fn save_state(mission_dir: str, state: MissionState) fails { Error } {
+        save_mission_state(mission_dir, state)?
+    }
+
+    fn write_plan(mission_dir: str, content: str) fails { Error } {
+        write_plan_md(mission_dir, content)?
+    }
+
+    fn write_debrief(mission_dir: str, content: str) fails { Error } {
+        write_debrief_md(mission_dir, content)?
+    }
+
+    fn debrief_path(mission_dir: str) -> str {
+        debrief_file_for(mission_dir)
+    }
+
+    fn read_debrief(mission_dir: str) -> Option<str> fails { Error } {
+        read_optional_file(debrief_file_for(mission_dir))?
+    }
+
+    fn write_gate_log(mission_dir: str, rel_log_path: str, entry: GateLogEntry) fails { Error } {
+        write_gate_log_file(mission_dir, rel_log_path, entry)?
+    }
+
+    fn list_missions() -> Vec<StoredMission> fails { Error } {
+        list_missions_in(missions_root()?)?
+    }
+
+    fn find_active_for_worktree(worktree: str) -> Option<StoredMission> fails { Error } {
+        find_active_mission_for_worktree(missions_root()?, worktree)?
+    }
+
+    fn resolve_mission(query: str) -> StoredMission fails { Error } {
+        resolve_mission_in(missions_root()?, query)?
+    }
+
+    fn list_log_files(mission_dir: str) -> Vec<str> fails { Error } {
+        list_mission_log_files(mission_dir)?
+    }
+
+    fn read_log_file(mission_dir: str, log_name: str) -> str fails { Error } {
+        let full = std.path.join(logs_dir_for(mission_dir), log_name)
+        try { std.sys.Fs.read_text(full)? } catch {
+            std.sys.IoError { kind, path: p } => fail .Io { detail: "failed to read ${p}: ${kind}" },
+            std.Malformed { at } => fail .Io { detail: "invalid UTF-8 in ${full} at byte ${at}" },
+        }
+    }
+
+    fn load_global_memory() -> GlobalMemory fails { Error } {
+        load_global_memory_in(ops_state_root()?)?
+    }
+
+    fn save_global_memory(mem: GlobalMemory) fails { Error } {
+        save_global_memory_in(ops_state_root()?, mem)?
+    }
+
+    fn load_repo_memory(repo: str) -> RepoMemory fails { Error } {
+        load_repo_memory_in(ops_state_root()?, repo)?
+    }
+
+    fn save_repo_memory(mem: RepoMemory) fails { Error } {
+        save_repo_memory_in(ops_state_root()?, mem)?
+    }
+}
+
+priv fn ops_state_root() -> str needs { std.sys.Env } fails { Error } {
+    let .Some(base) = std.sys.state_dir() else {
+        fail .Io { detail: "could not determine XDG_STATE_HOME or HOME" }
+    }
+    std.path.join(base, "ops")
+}
+
+priv fn missions_root() -> str needs { std.sys.Env } fails { Error } {
+    std.path.join(ops_state_root()?, "missions")
+}
+
+priv fn mission_dir_for(root: str, id: str) -> str {
+    std.path.join(root, id)
+}
+
+priv fn state_file_for(mission_dir: str) -> str {
+    std.path.join(mission_dir, "state.json")
+}
+
+priv fn plan_file_for(mission_dir: str) -> str {
+    std.path.join(mission_dir, "plan.md")
+}
+
+priv fn debrief_file_for(mission_dir: str) -> str {
+    std.path.join(mission_dir, "debrief.md")
+}
+
+priv fn logs_dir_for(mission_dir: str) -> str {
+    std.path.join(mission_dir, "logs")
+}
+
+priv fn memory_root_in(ops_root: str) -> str {
+    std.path.join(ops_root, "memory")
+}
+
+priv fn global_memory_path(ops_root: str) -> str {
+    std.path.join(memory_root_in(ops_root), "global.json")
+}
+
+priv fn repo_memory_path(ops_root: str, repo: str) -> str {
+    std.path.join(std.path.join(memory_root_in(ops_root), "repos"), "${repo_memory_key(repo)}.json")
+}
+
+priv fn allocate_mission_dir(
+    root: str,
+    date_prefix: str,
+    slug: str,
+) -> (str, str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.make_dir_all(root)? } catch {
+        e => fail .Io { detail: "failed to create missions root ${root}: ${e}" },
+    }
+    let base_id = "${date_prefix}-${slug}"
+    loop (suffix: u64 = 1u64) {
+        let candidate_id = if suffix == 1u64 {
+            base_id.clone()
+        } else {
+            "${base_id}-${suffix}"
+        }
+        let candidate_dir = mission_dir_for(root, candidate_id)
+        let created: Result<(), std.sys.IoError> = try std.sys.Fs.create_dir(candidate_dir)
+        match created {
+            .Ok(()) => {
+                try { std.sys.Fs.make_dir_all(logs_dir_for(candidate_dir))? } catch {
+                    e => fail .Io { detail: "failed to create mission logs dir ${candidate_dir}: ${e}" },
+                }
+                return (candidate_id, candidate_dir)
+            },
+            .Err(std.sys.IoError { kind: .Exists, .. }) => (),
+            .Err(e) => fail .Io { detail: "failed to create mission dir ${candidate_dir}: ${e}" },
+        }
+        if suffix >= 1000u64 {
+            fail .Io { detail: "too many missions with prefix ${base_id}" }
+        }
+        continue(suffix + 1u64)
+    }
+}
+
+priv fn save_mission_state(mission_dir: str, state: MissionState) needs { std.sys.Fs } fails { Error } {
+    let encoded = "${encode_mission_state(state)}\n"
+    let path = state_file_for(mission_dir)
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(encoded).view_of())? } catch {
+        e => fail .Io { detail: "failed to save ${path}: ${e}" },
+    }
+}
+
+priv fn load_mission_state(mission_dir: str) -> MissionState needs { std.sys.Fs } fails { Error } {
+    let path = state_file_for(mission_dir)
+    let raw = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, path: p } => fail .Io { detail: "failed to read ${p}: ${kind}" },
+        std.Malformed { at } => fail .Io { detail: "invalid UTF-8 in ${path} at byte ${at}" },
+    }
+    decode_mission_state(raw)?
+}
+
+priv fn write_plan_md(mission_dir: str, content: str) needs { std.sys.Fs } fails { Error } {
+    write_markdown_file(plan_file_for(mission_dir), content)?
+}
+
+priv fn write_debrief_md(mission_dir: str, content: str) needs { std.sys.Fs } fails { Error } {
+    write_markdown_file(debrief_file_for(mission_dir), content)?
+}
+
+priv fn write_gate_log_file(
+    mission_dir: str,
+    rel_log_path: str,
+    entry: GateLogEntry,
+) needs { std.sys.Fs } fails { Error } {
+    let full = std.path.join(mission_dir, rel_log_path)
+    let parent = try { std.path.parent(full)? } catch {
+        NotFound => mission_dir.clone(),
+    }
+    try { std.sys.Fs.make_dir_all(parent)? } catch {
+        e => fail .Io { detail: "failed to create ${parent}: ${e}" },
+    }
+    let body = format_gate_log_body(entry)
+    try { std.sys.Fs.write_atomic(full, std.bytes.of_str(body).view_of())? } catch {
+        e => fail .Io { detail: "failed to write gate log ${full}: ${e}" },
+    }
+}
+
+priv fn list_missions_in(root: str) -> Vec<StoredMission> needs { std.sys.Fs } fails { Error } {
+    let exists = try { std.sys.Fs.exists(root)? } catch {
+        e => fail .Io { detail: "failed to inspect ${root}: ${e}" },
+    }
+    if !exists {
+        return []
+    }
+    let entries = try { std.sys.Fs.list(root)? } catch {
+        e => fail .Io { detail: "failed to list ${root}: ${e}" },
+    }
+
+    let missions: Vec<StoredMission> = []
+    for entry in entries {
+        let dir = std.path.join(root, entry.name)
+        let sf = state_file_for(dir)
+        let has_state = try { std.sys.Fs.exists(sf)? } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !has_state {
+            continue
+        }
+        let loaded: Result<MissionState, Error> = try load_mission_state(dir)
+        if loaded is .Ok(state) {
+            missions.push(StoredMission { dir, state })
+        }
+    }
+
+    missions.sort_by { a, b =>
+        if a.state.created_at > b.state.created_at {
+            return .Less
+        }
+        if a.state.created_at < b.state.created_at {
+            return .Greater
+        }
+        if a.state.id > b.state.id {
+            return .Less
+        }
+        if a.state.id < b.state.id {
+            return .Greater
+        }
+        .Equal
+    }
+    missions
+}
+
+priv fn find_active_mission_for_worktree(
+    root: str,
+    worktree: str,
+) -> Option<StoredMission> needs { std.sys.Fs } fails { Error } {
+    let target = normalize_dir_path(worktree)
+    let all = list_missions_in(root)?
+    for m in all {
+        if m.state.status is .Running && normalize_dir_path(m.state.worktree) == target {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+priv fn resolve_mission_in(
+    root: str,
+    query: str,
+) -> StoredMission needs { std.sys.Fs } fails { Error } {
+    let all = list_missions_in(root)?
+    for m in all {
+        if m.state.id == query {
+            return m.clone()
+        }
+    }
+    for m in all {
+        if m.state.slug == query {
+            return m.clone()
+        }
+    }
+    fail .MissionNotFound { query: query.clone() }
+}
+
+priv fn list_mission_log_files(mission_dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let dir = logs_dir_for(mission_dir)
+    let exists = try { std.sys.Fs.exists(dir)? } catch {
+        e => fail .Io { detail: "failed to inspect ${dir}: ${e}" },
+    }
+    if !exists {
+        return []
+    }
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        e => fail .Io { detail: "failed to list ${dir}: ${e}" },
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        if e.name.ends_with(".log") {
+            names.push(e.name.clone())
+        }
+    }
+    names.sort()
+    names
+}
+
+priv fn load_global_memory_in(ops_root: str) -> GlobalMemory needs { std.sys.Fs } fails { Error } {
+    let .Some(raw) = read_optional_file(global_memory_path(ops_root))? else {
+        return GlobalMemory {}
+    }
+    let mem = try { std.json.decode<GlobalMemory>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+    if mem.schema_version != MEMORY_SCHEMA_VERSION {
+        fail .Json {
+            detail: "unsupported global memory schema_version ${mem.schema_version} (expected ${MEMORY_SCHEMA_VERSION})",
+        }
+    }
+    mem
+}
+
+priv fn save_global_memory_in(ops_root: str, mem: GlobalMemory) needs { std.sys.Fs } fails { Error } {
+    write_json_atomic(global_memory_path(ops_root), "${std.json.encode_pretty(mem)}\n")?
+}
+
+priv fn load_repo_memory_in(ops_root: str, repo: str) -> RepoMemory needs { std.sys.Fs } fails { Error } {
+    let norm = normalize_dir_path(repo)
+    let .Some(raw) = read_optional_file(repo_memory_path(ops_root, norm))? else {
+        return RepoMemory { repo: norm }
+    }
+    let mem = try { std.json.decode<RepoMemory>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+    if mem.schema_version != MEMORY_SCHEMA_VERSION {
+        fail .Json {
+            detail: "unsupported repo memory schema_version ${mem.schema_version} (expected ${MEMORY_SCHEMA_VERSION})",
+        }
+    }
+    mem
+}
+
+priv fn save_repo_memory_in(ops_root: str, mem: RepoMemory) needs { std.sys.Fs } fails { Error } {
+    write_json_atomic(repo_memory_path(ops_root, mem.repo), "${std.json.encode_pretty(mem)}\n")?
+}
+
+priv fn read_optional_file(path: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    let exists = try { std.sys.Fs.exists(path)? } catch {
+        e => fail .Io { detail: "failed to inspect ${path}: ${e}" },
+    }
+    if !exists {
+        return .None
+    }
+    let raw = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, path: p } => fail .Io { detail: "failed to read ${p}: ${kind}" },
+        std.Malformed { at } => fail .Io { detail: "invalid UTF-8 in ${path} at byte ${at}" },
+    }
+    .Some(raw)
+}
+
+priv fn write_json_atomic(path: str, encoded: str) needs { std.sys.Fs } fails { Error } {
+    let parent = try { std.path.parent(path)? } catch {
+        NotFound => ".",
+    }
+    try { std.sys.Fs.make_dir_all(parent)? } catch {
+        e => fail .Io { detail: "failed to create ${parent}: ${e}" },
+    }
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(encoded).view_of())? } catch {
+        e => fail .Io { detail: "failed to write ${path}: ${e}" },
+    }
+}
+
+priv fn write_markdown_file(path: str, content: str) needs { std.sys.Fs } fails { Error } {
+    let text = if content.ends_with("\n") { content.clone() } else { "${content}\n" }
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())? } catch {
+        e => fail .Io { detail: "failed to write ${path}: ${e}" },
+    }
+}
+
+priv fn format_gate_log_body(entry: GateLogEntry) -> str {
+    let body = "# command: ${entry.command}\n"
+    if entry.timed_out {
+        body.push("# status: timed_out\n")
+    }
+    body.push("\n--- stdout ---\n")
+    body.push(entry.stdout)
+    if !entry.stdout.is_empty() && !entry.stdout.ends_with("\n") {
+        body.push("\n")
+    }
+    body.push("\n--- stderr ---\n")
+    body.push(entry.stderr)
+    if !entry.stderr.is_empty() && !entry.stderr.ends_with("\n") {
+        body.push("\n")
+    }
+    body
+}

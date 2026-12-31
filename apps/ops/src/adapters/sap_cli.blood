@@ -1,0 +1,56 @@
+namespace ops
+
+pub layer Sap.Live: Sap needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    fn is_available() -> bool {
+        std.sys.which("sap", .AllowScripts).is_some()
+    }
+
+    fn root(cwd: str) -> Option<str> {
+        let res: Result<str, process.Error> = try process.run_capture(process.CommandSpec {
+            program: "sap",
+            args: ["root"],
+            cwd: if cwd.is_empty() { .None } else { .Some(cwd.clone()) },
+        })
+        match res {
+            .Ok(path) => if path.is_empty() { .None } else { .Some(path) },
+            .Err(_) => .None,
+        }
+    }
+
+    fn add(cwd: str, slug: str, options: SapAddOptions) -> str fails { Error } {
+        let args = build_sap_add_args(slug, options)
+        let out = try {
+            process.run_capture(process.CommandSpec {
+                program: "sap",
+                args: move args,
+                cwd: if cwd.is_empty() { .None } else { .Some(cwd.clone()) },
+            })?
+        } catch {
+            process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
+        if out.is_empty() {
+            fail .CommandFailed {
+                command: "sap add",
+                detail: "sap add returned empty worktree path",
+            }
+        }
+        normalize_dir_path(out)
+    }
+}
+
+priv fn build_sap_add_args(slug: str, options: SapAddOptions) -> Vec<str> {
+    let args: Vec<str> = ["add", slug.clone(), "-p"]
+    if options.branch_type is .Some(t) {
+        if !t.trim().is_empty() {
+            args.push("--type")
+            args.push(t.trim())
+        }
+    }
+    if options.detached {
+        args.push("--detach")
+    }
+    if options.move_changes {
+        args.push("--move")
+    }
+    args
+}

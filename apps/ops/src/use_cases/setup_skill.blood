@@ -1,0 +1,10 @@
+namespace ops
+
+pub fn embedded_skill() -> str {
+    EMBEDDED_SKILL_MD.clone()
+}
+
+pub fn install_skill(options: SetupOptions, cwd: str) -> SetupResult needs { Host } fails { Error } {
+    let target = resolve_setup_target(options, cwd, Host.home_dir())?
+    Host.install_skill_file(target, "${EMBEDDED_SKILL_MD}\n", options.dry_run, options.force)?
+}

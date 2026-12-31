@@ -1,0 +1,7 @@
+namespace ops
+
+pub service Sap {
+    fn is_available() -> bool
+    fn root(cwd: str) -> Option<str>
+    fn add(cwd: str, slug: str, options: SapAddOptions) -> str fails { Error }
+}

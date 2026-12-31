@@ -1,0 +1,103 @@
+namespace ops
+
+@derive(Eq, Show)
+pub struct InitMissionOptions {
+    pub spec_path: str,
+    pub in_place: bool = false,
+    pub worktree: Option<str> = .None,
+    pub branch_type: Option<str> = .None,
+    pub detached: bool = false,
+    pub move_changes: bool = false,
+    pub session_id: Option<str> = .None,
+}
+
+pub fn init_mission(
+    cwd: str,
+    options: InitMissionOptions,
+) -> InitOutcome needs { MissionStore, Host, Git, Sap } fails { Error } {
+    let raw_spec = Host.read_input(options.spec_path)?
+    let spec = decode_init_spec(raw_spec)?
+    validate_init_spec(spec)?
+
+    let (worktree, repo, worktree_managed) = prepare_mission_worktree(cwd, spec.slug, options)?
+
+    if MissionStore.find_active_for_worktree(worktree)? is .Some(existing) {
+        fail .ActiveMissionExists { id: existing.state.id, worktree }
+    }
+
+    let branch = Git.current_branch(worktree)?
+    let base_commit = Git.head_commit(worktree)?
+    let session_id = Host.detect_session_id(options.session_id)
+    let now = Host.now_rfc3339()
+    let date = Host.today_utc_date()
+
+    let (id, mission_dir) = MissionStore.allocate_mission(date, spec.slug)?
+    let state = new_mission_state(
+        spec,
+        NewMissionParams {
+            id: id.clone(),
+            repo: repo.clone(),
+            worktree: worktree.clone(),
+            worktree_managed,
+            branch: branch.clone(),
+            base_commit: base_commit.clone(),
+            session_id: session_id.clone(),
+            now,
+        },
+    )
+    MissionStore.write_plan(mission_dir, spec.plan_md)?
+    MissionStore.save_state(mission_dir, state)?
+
+    InitOutcome {
+        id,
+        mission_dir,
+        repo,
+        worktree,
+        worktree_managed,
+        branch,
+        base_commit,
+        session_id,
+        tasks: state.tasks.len(),
+        gates: state.gates.len(),
+    }
+}
+
+priv fn prepare_mission_worktree(
+    cwd: str,
+    slug: str,
+    options: InitMissionOptions,
+) -> (str, str, bool) needs { Git, Sap } fails { Error } {
+    let toplevel = normalize_dir_path(Git.toplevel(cwd)?)
+    let sap_root: Option<str> = if Sap.is_available() { Sap.root(toplevel) } else { .None }
+    let cur_branch = Git.current_branch(toplevel)?
+    let def_branch: Option<str> = match try Git.default_branch(toplevel) {
+        .Ok(b) => .Some(b),
+        .Err(_) => .None,
+    }
+    let clean = Git.is_clean(toplevel)?
+
+    let decision = decide_worktree_policy(
+        toplevel,
+        sap_root,
+        cur_branch,
+        def_branch,
+        clean,
+        WorktreePolicyRequest {
+            in_place: options.in_place,
+            explicit_worktree: options.worktree.clone(),
+            sap_options: SapAddOptions {
+                branch_type: options.branch_type.clone(),
+                detached: options.detached,
+                move_changes: options.move_changes,
+            },
+        },
+    )?
+
+    match decision {
+        .UseInPlace { worktree: wt, repo: r } => (normalize_dir_path(Git.toplevel(wt)?), r, false),
+        .CreateSapWorktree { sap_root: r, options: sap_opts } => {
+            let new_wt = Sap.add(toplevel, slug, sap_opts)?
+            (normalize_dir_path(new_wt), r, true)
+        },
+    }
+}

@@ -15,53 +15,6 @@ You are performing a **strictly read-only** adversarial code review.
   `Merge verdict: BLOCK` | `Merge verdict: OK` | `Merge verdict: OK with notes`
 """
 
-priv fn push_file_list(mut out: str, heading: str, files: [str]) {
-    out.push("### ${heading}\n")
-    if files.is_empty() {
-        out.push("- (none)\n")
-    } else {
-        for f in files {
-            out.push("- `${f}`\n")
-        }
-    }
-    out.push("\n")
-}
-
-priv fn push_gate_runs(mut out: str, heading: str, runs: [GateRun]) {
-    out.push("### ${heading}\n")
-    if runs.is_empty() {
-        out.push("- (not run)\n")
-    } else {
-        for r in runs {
-            let st = gate_status_label(r.status)
-            let code = match r.exit_code {
-                .Some(c) => "exit ${c}",
-                .None => if r.status is .TimedOut { "timed_out" } else { "signal" },
-            }
-            out.push("- **${r.gate}**: `${st}` (${code}, ${r.elapsed_ms}ms) — `${r.log}`\n")
-        }
-    }
-    out.push("\n")
-}
-
-priv fn push_review_lessons(mut out: str, lessons: [Lesson]) {
-    if lessons.is_empty() {
-        return
-    }
-    out.push("### Known Repo Gotchas & Review Patterns\n")
-    for l in lessons {
-        let kind = lesson_kind_label(l.kind)
-        out.push("- [${kind}] ${l.summary}")
-        if l.detail is .Some(d) {
-            if !d.trim().is_empty() {
-                out.push(" — ${d.trim()}")
-            }
-        }
-        out.push("\n")
-    }
-    out.push("\n")
-}
-
 pub fn render_task_brief(
     state: MissionState,
     task: TaskState,
@@ -160,15 +113,6 @@ pub fn render_final_brief(
     out
 }
 
-pub fn worktree_basename(worktree: str) -> str {
-    let norm = normalize_dir_path(worktree)
-    let parts = norm.split("/")
-    if parts.is_empty() {
-        return norm
-    }
-    parts[parts.len() - 1u64].clone()
-}
-
 pub fn render_debrief_md(
     state: MissionState,
     mission_dir: str,
@@ -247,4 +191,51 @@ pub fn render_debrief_md(
     }
 
     out
+}
+
+priv fn push_file_list(mut out: str, heading: str, files: [str]) {
+    out.push("### ${heading}\n")
+    if files.is_empty() {
+        out.push("- (none)\n")
+    } else {
+        for f in files {
+            out.push("- `${f}`\n")
+        }
+    }
+    out.push("\n")
+}
+
+priv fn push_gate_runs(mut out: str, heading: str, runs: [GateRun]) {
+    out.push("### ${heading}\n")
+    if runs.is_empty() {
+        out.push("- (not run)\n")
+    } else {
+        for r in runs {
+            let st = gate_status_label(r.status)
+            let code = match r.exit_code {
+                .Some(c) => "exit ${c}",
+                .None => if r.status is .TimedOut { "timed_out" } else { "signal" },
+            }
+            out.push("- **${r.gate}**: `${st}` (${code}, ${r.elapsed_ms}ms) — `${r.log}`\n")
+        }
+    }
+    out.push("\n")
+}
+
+priv fn push_review_lessons(mut out: str, lessons: [Lesson]) {
+    if lessons.is_empty() {
+        return
+    }
+    out.push("### Known Repo Gotchas & Review Patterns\n")
+    for l in lessons {
+        let kind = lesson_kind_label(l.kind)
+        out.push("- [${kind}] ${l.summary}")
+        if l.detail is .Some(d) {
+            if !d.trim().is_empty() {
+                out.push(" — ${d.trim()}")
+            }
+        }
+        out.push("\n")
+    }
+    out.push("\n")
 }

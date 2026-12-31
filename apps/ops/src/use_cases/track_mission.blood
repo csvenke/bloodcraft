@@ -1,0 +1,316 @@
+namespace ops
+
+@derive(Eq, Show)
+pub struct BriefOptions {
+    pub worktree: Option<str> = .None,
+    pub reviewer: bool = false,
+    pub no_memory: bool = false,
+}
+
+pub fn mission_status(
+    cwd: str,
+    worktree_override: Option<str>,
+) -> StatusReport needs { MissionStore, Git } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let stored = require_active_mission(wt)?
+    let state = stored.state
+
+    let head = Git.head_commit(state.worktree)?
+    let branch = Git.current_branch(state.worktree)?
+    let guardrail_error: Option<Error> = match try check_git_guardrails(state, head, branch) {
+        .Ok(()) => .None,
+        .Err(e) => .Some(e),
+    }
+
+    let base_failures: Vec<str> = []
+    for r in state.baseline {
+        if r.status is .PreExistingFailure || r.status is .NewFailure {
+            base_failures.push(r.gate.clone())
+        }
+    }
+
+    let budgets: Vec<TaskReworkBudget> = [
+        TaskReworkBudget {
+            id: t.id,
+            status: t.status,
+            reworks_left: if t.reworks_used >= t.max_reworks { 0u64 } else { t.max_reworks - t.reworks_used },
+        }
+        for t in state.tasks
+    ]
+    let final_left = if state.final_review.reworks_used >= state.final_review.max_reworks {
+        0u64
+    } else {
+        state.final_review.max_reworks - state.final_review.reworks_used
+    }
+
+    StatusReport {
+        id: state.id.clone(),
+        slug: state.slug.clone(),
+        status: state.status,
+        phase: mission_phase(state),
+        worktree: state.worktree.clone(),
+        worktree_managed: state.worktree_managed,
+        branch: state.branch.clone(),
+        base_commit: state.base_commit.clone(),
+        session_id: state.session_id.clone(),
+        next_pending_task: next_pending_task(state),
+        tasks: budgets,
+        final_reworks_left: final_left,
+        baseline_failures: base_failures,
+        intent_to_add_files: Git.intent_to_add_files(state.worktree)?,
+        guardrail_error,
+        mission_dir: stored.dir.clone(),
+    }
+}
+
+pub fn record_task_action(
+    cwd: str,
+    worktree_override: Option<str>,
+    target: str,
+    action: str,
+    note: Option<str>,
+    move findings: Vec<str>,
+) -> TaskActionOutcome needs { MissionStore, Host, Git } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let stored = require_active_mission(wt)?
+    let state = stored.state
+    check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
+    let now = Host.now_rfc3339()
+
+    let act = std.text.ascii_lower_str(action.trim())
+    let (reworks_used, max_reworks) = apply_target_action(
+        mut state,
+        target,
+        act,
+        action,
+        note,
+        move findings,
+        now,
+    )?
+
+    MissionStore.save_state(stored.dir, state)?
+    TaskActionOutcome {
+        mission_id: state.id.clone(),
+        target: target.clone(),
+        action: act,
+        phase: mission_phase(state),
+        reworks_used,
+        max_reworks,
+    }
+}
+
+pub fn build_brief(
+    cwd: str,
+    target: str,
+    options: BriefOptions,
+) -> str needs { MissionStore, Git } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
+    let stored = require_active_mission(wt)?
+    let state = stored.state
+    check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
+
+    let changed = Git.changed_files(state.worktree)?
+    let untracked = Git.untracked_files(state.worktree)?
+    let all_touched: Vec<str> = []
+    for f in changed {
+        all_touched.push(f.clone())
+    }
+    for f in untracked {
+        all_touched.push(f.clone())
+    }
+
+    let review_lessons = load_review_lessons(state.repo, all_touched.view_of(), options.no_memory)?
+    render_brief_for_target(
+        state,
+        target,
+        changed.view_of(),
+        untracked.view_of(),
+        review_lessons.view_of(),
+        options.reviewer,
+    )?
+}
+
+pub fn abort_mission(
+    cwd: str,
+    worktree_override: Option<str>,
+    reason: Option<str>,
+) -> AbortOutcome needs { MissionStore, Host, Git } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let stored = require_active_mission(wt)?
+    let state = stored.state
+    let now = Host.now_rfc3339()
+
+    let snapshot = capture_abort_snapshot(state)?
+    apply_abort(mut state, reason, move snapshot, now)?
+    MissionStore.save_state(stored.dir, state)?
+
+    AbortOutcome {
+        id: state.id.clone(),
+        status: state.status,
+        worktree: state.worktree.clone(),
+        closed_at: now,
+        reason: reason.clone(),
+    }
+}
+
+pub fn close_mission(
+    cwd: str,
+    worktree_override: Option<str>,
+    status_raw: str,
+    summary_path: Option<str>,
+) -> CloseOutcome needs { MissionStore, Host, Git } fails { Error } {
+    let target_status = parse_close_status(status_raw)?
+
+    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let stored = require_active_mission(wt)?
+    let state = stored.state
+    check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
+
+    let summary_extra: Option<str> = match summary_path {
+        .Some(p) => .Some(Host.read_input(p)?),
+        .None => .None,
+    }
+
+    let now = Host.now_rfc3339()
+    apply_close(mut state, target_status, now)?
+
+    let ita = Git.intent_to_add_files(state.worktree)?
+    let debrief = render_debrief_md(state, stored.dir, ita.view_of(), summary_extra)
+    MissionStore.write_debrief(stored.dir, debrief)?
+    MissionStore.save_state(stored.dir, state)?
+
+    let telemetry_warning: Option<Error> = match try {
+        let repo_mem = MissionStore.load_repo_memory(state.repo)?
+        record_mission_telemetry(mut repo_mem, state, now)
+        MissionStore.save_repo_memory(repo_mem)?
+    } {
+        .Ok(()) => .None,
+        .Err(err) => .Some(err),
+    }
+
+    let sap_hint: Option<str> = if state.worktree_managed {
+        .Some("sap sw ${worktree_basename(state.worktree)}")
+    } else {
+        .None
+    }
+
+    CloseOutcome {
+        id: state.id.clone(),
+        status: state.status,
+        mission_dir: stored.dir.clone(),
+        debrief_path: MissionStore.debrief_path(stored.dir),
+        debrief_md: debrief,
+        worktree: state.worktree.clone(),
+        worktree_managed: state.worktree_managed,
+        sap_switch_hint: sap_hint,
+        intent_to_add_files: ita,
+        telemetry_warning,
+    }
+}
+
+priv fn apply_target_action(
+    mut state: MissionState,
+    target: str,
+    act: str,
+    raw_action: str,
+    note: Option<str>,
+    move findings: Vec<str>,
+    now: str,
+) -> (u64, u64) fails { Error } {
+    if std.text.ascii_lower_str(target.trim()) == "final" {
+        if act != "rework" {
+            fail .InvalidArgument {
+                detail: "target 'final' only supports action 'rework' (got '${raw_action}')",
+            }
+        }
+        apply_final_rework(mut state, move findings, now)?
+        return (state.final_review.reworks_used, state.final_review.max_reworks)
+    }
+
+    let task_id = try { std.num.parse_u64(target.trim())? } catch {
+        std.Malformed { .. } | std.Overflow => fail .InvalidArgument {
+            detail: "invalid task id '${target}' (expected positive integer or 'final')",
+        },
+    }
+    match act {
+        "verify" => apply_task_verify(mut state, task_id, note, move findings, now)?,
+        "park" => apply_task_park(mut state, task_id, note, move findings, now)?,
+        "rework" => apply_task_rework(mut state, task_id, note, move findings, now)?,
+        _ => fail .InvalidArgument {
+            detail: "unknown task action '${raw_action}' (expected: verify, park, rework)",
+        },
+    }
+    let idx = find_task_index(state, task_id)?
+    (state.tasks[idx].reworks_used, state.tasks[idx].max_reworks)
+}
+
+priv fn load_review_lessons(
+    repo: str,
+    all_touched: [str],
+    no_memory: bool,
+) -> Vec<Lesson> needs { MissionStore } fails { Error } {
+    if no_memory {
+        return []
+    }
+    let repo_mem = MissionStore.load_repo_memory(repo)?
+    let global_mem = MissionStore.load_global_memory()?
+    select_review_lessons(
+        repo_mem.lessons.view_of(),
+        global_mem.lessons.view_of(),
+        all_touched,
+        5u64,
+    )
+}
+
+priv fn render_brief_for_target(
+    state: MissionState,
+    target: str,
+    changed: [str],
+    untracked: [str],
+    review_lessons: [Lesson],
+    reviewer: bool,
+) -> str fails { Error } {
+    if std.text.ascii_lower_str(target.trim()) == "final" {
+        return render_final_brief(state, changed, untracked, review_lessons, reviewer)
+    }
+    let task_id = try { std.num.parse_u64(target.trim())? } catch {
+        std.Malformed { .. } | std.Overflow => fail .InvalidArgument {
+            detail: "invalid brief target '${target}' (expected task number or 'final')",
+        },
+    }
+    let idx = find_task_index(state, task_id)?
+    render_task_brief(state, state.tasks[idx], changed, untracked, review_lessons, reviewer)
+}
+
+priv fn capture_abort_snapshot(state: MissionState) -> AbortSnapshot needs { Git } fails { Error } {
+    let git_status = Git.status_porcelain(state.worktree)?
+    let task_statuses: Vec<str> = [
+        "#${t.id}: ${task_status_label(t.status)} (reworks ${t.reworks_used}/${t.max_reworks})"
+        for t in state.tasks
+    ]
+    let last_gates: Vec<str> = []
+    if !state.final_review.last_gate_run.is_empty() {
+        for r in state.final_review.last_gate_run {
+            last_gates.push("final/${r.gate}: ${gate_status_label(r.status)}")
+        }
+    } else {
+        for r in state.baseline {
+            last_gates.push("baseline/${r.gate}: ${gate_status_label(r.status)}")
+        }
+    }
+    AbortSnapshot {
+        git_status,
+        task_statuses,
+        last_gate_summary: last_gates,
+    }
+}
+
+priv fn parse_close_status(raw: str) -> MissionStatus fails { Error } {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "completed" => .Completed,
+        "stopped" => .Stopped,
+        other => fail .InvalidArgument {
+            detail: "invalid --status '${other}' (expected: completed, stopped)",
+        },
+    }
+}

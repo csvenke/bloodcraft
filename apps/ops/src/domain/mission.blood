@@ -157,6 +157,34 @@ pub struct MissionState {
     pub tree_snapshots: Map<str, str> = Map.new(),
 }
 
+@derive(Eq, Show)
+pub struct StoredMission {
+    pub dir: str,
+    pub state: MissionState,
+}
+
+pub fn decode_init_spec(raw: str) -> InitSpec fails { Error } {
+    try { std.json.decode<InitSpec>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+}
+
+pub fn decode_mission_state(raw: str) -> MissionState fails { Error } {
+    let state = try { std.json.decode<MissionState>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+    if state.schema_version != STATE_SCHEMA_VERSION {
+        fail .Json {
+            detail: "unsupported state schema_version ${state.schema_version} (expected ${STATE_SCHEMA_VERSION})",
+        }
+    }
+    state
+}
+
+pub fn encode_mission_state(state: MissionState) -> str {
+    std.json.encode_pretty(state)
+}
+
 pub fn mission_status_label(status: MissionStatus) -> str {
     match status {
         .Running => "running",
@@ -191,24 +219,19 @@ pub fn risk_label(risk: Risk) -> str {
     }
 }
 
-pub fn decode_init_spec(raw: str) -> InitSpec fails { Error } {
-    try { std.json.decode<InitSpec>(raw)? } catch {
-        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+pub fn normalize_dir_path(path: str) -> str {
+    let norm = std.path.normalize(path)
+    if norm.len() > 1u64 && norm.ends_with("/") {
+        return norm[0..norm.len() - 1u64].clone()
     }
+    norm
 }
 
-pub fn decode_mission_state(raw: str) -> MissionState fails { Error } {
-    let state = try { std.json.decode<MissionState>(raw)? } catch {
-        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+pub fn worktree_basename(worktree: str) -> str {
+    let norm = normalize_dir_path(worktree)
+    let parts = norm.split("/")
+    if parts.is_empty() {
+        return norm
     }
-    if state.schema_version != STATE_SCHEMA_VERSION {
-        fail .Json {
-            detail: "unsupported state schema_version ${state.schema_version} (expected ${STATE_SCHEMA_VERSION})",
-        }
-    }
-    state
-}
-
-pub fn encode_mission_state(state: MissionState) -> str {
-    std.json.encode_pretty(state)
+    parts[parts.len() - 1u64].clone()
 }

@@ -1,31 +1,5 @@
 namespace ops
 
-priv fn sample_init_spec_json() -> str {
-    """
-    {
-      "slug": "add-retry",
-      "objective": "Add bounded retry backoff",
-      "plan_md": "# Plan\\nImplement retry.",
-      "tasks": [
-        {
-          "id": 1,
-          "title": "Add backoff helper",
-          "criteria": ["Caps at max_ms", "Handles zero retries"],
-          "files": ["src/retry.blood"],
-          "risk": "medium"
-        }
-      ],
-      "gates": [
-        {
-          "name": "test",
-          "command": "nix run .#test",
-          "timeout_sec": 180
-        }
-      ]
-    }
-    """
-}
-
 test "decode_init_spec parses valid manifest and rejects unknown fields or malformed json" {
     let spec = decode_init_spec(sample_init_spec_json())?
     assert spec.slug == "add-retry"
@@ -210,7 +184,7 @@ test "verify: MissionState JSON encode/decode round-trips across 200 trials" {
 
         let encoded = encode_mission_state(state)
         let decoded = try { decode_mission_state(encoded)? } catch {
-            err => return verify.Check.fail("json", .Custom("decode"), format_error(err)),
+            err => return verify.Check.fail("json", .Custom("decode"), "${err}"),
         }
         if decoded != state {
             return verify.Check.fail("json", .Custom("mismatch"), "round-trip mismatch")
@@ -218,4 +192,30 @@ test "verify: MissionState JSON encode/decode round-trips across 200 trials" {
         .Pass
     }
     proof.assert_ok()
+}
+
+pub fn sample_init_spec_json() -> str {
+    """
+    {
+      "slug": "add-retry",
+      "objective": "Add bounded retry backoff",
+      "plan_md": "# Plan\\nImplement retry.",
+      "tasks": [
+        {
+          "id": 1,
+          "title": "Add backoff helper",
+          "criteria": ["Caps at max_ms", "Handles zero retries"],
+          "files": ["src/retry.blood"],
+          "risk": "medium"
+        }
+      ],
+      "gates": [
+        {
+          "name": "test",
+          "command": "nix run .#test",
+          "timeout_sec": 180
+        }
+      ]
+    }
+    """
 }

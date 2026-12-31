@@ -1,0 +1,162 @@
+namespace ops
+
+test "allocate_mission_dir appends -2 and -3 on collisions and creates logs dir" {
+    provide { std.sys.MemFs() } {
+        let root = "/state/ops/missions"
+        let (id1, dir1) = allocate_mission_dir(root, "2026-12-31", "feat")?
+        assert id1 == "2026-12-31-feat"
+        assert dir1 == "/state/ops/missions/2026-12-31-feat"
+        assert std.sys.Fs.exists("${dir1}/logs")?
+
+        let (id2, dir2) = allocate_mission_dir(root, "2026-12-31", "feat")?
+        assert id2 == "2026-12-31-feat-2"
+        assert dir2 == "/state/ops/missions/2026-12-31-feat-2"
+
+        let (id3, _) = allocate_mission_dir(root, "2026-12-31", "feat")?
+        assert id3 == "2026-12-31-feat-3"
+    }
+}
+
+test "store saves, lists newest-first, resolves by id or slug, and finds active mission by worktree" {
+    provide { std.sys.MemFs() } {
+        let root = "/state/ops/missions"
+        let (id1, dir1) = allocate_mission_dir(root, "2026-12-30", "alpha")?
+        save_mission_state(dir1, store_test_state(id1, "alpha", "/repos/app/wt1", .Completed, "2026-12-30T10:00:00Z"))?
+
+        let (id2, dir2) = allocate_mission_dir(root, "2026-12-31", "alpha")?
+        save_mission_state(dir2, store_test_state(id2, "alpha", "/repos/app/wt1/", .Running, "2026-12-31T10:00:00Z"))?
+        write_plan_md(dir2, "# Plan")?
+        write_gate_log_file(
+            dir2,
+            "logs/baseline-test.log",
+            GateLogEntry { command: "blood test", stdout: "ok", stderr: "", timed_out: false },
+        )?
+
+        let listed = list_missions_in(root)?
+        assert listed.len() == 2
+        assert listed[0].state.id == id2
+        assert listed[1].state.id == id1
+
+        let active = find_active_mission_for_worktree(root, "/repos/app/wt1")?
+        assert active is .Some(m) && m.state.id == id2
+        assert find_active_mission_for_worktree(root, "/repos/app/other")?.is_none()
+
+        assert resolve_mission_in(root, id1)?.state.id == id1
+        assert resolve_mission_in(root, "alpha")?.state.id == id2
+        assert (try resolve_mission_in(root, "missing")) is .Err(.MissionNotFound { .. })
+
+        let logs = list_mission_log_files(dir2)?
+        assert logs == ["baseline-test.log"]
+    }
+}
+
+test "memory lessons support supersede, forget, path-prioritized ranking, review filtering, and persistence" {
+    provide { std.sys.MemFs() } {
+        let ops_root = "/state/ops"
+        let repo_mem = load_repo_memory_in(ops_root, "/repos/app")?
+        let global_mem = load_global_memory_in(ops_root)?
+
+        let l1 = append_lesson(
+            mut repo_mem.lessons,
+            NewLessonInput {
+                scope: .Repo,
+                kind: .Gotcha,
+                summary: "Run git add -N before nix flake test",
+                paths: ["nix/", "apps/"],
+                tags: ["nix", "flake"],
+                now: "2026-12-31T10:00:00Z",
+            },
+        )?
+        let l2 = append_lesson(
+            mut repo_mem.lessons,
+            NewLessonInput {
+                scope: .Repo,
+                kind: .Decision,
+                summary: "Use spawn_io for partial timeout logs",
+                paths: ["apps/ops/src/runner.blood"],
+                tags: ["runner"],
+                now: "2026-12-31T10:01:00Z",
+            },
+        )?
+        let l3 = append_lesson(
+            mut repo_mem.lessons,
+            NewLessonInput {
+                scope: .Repo,
+                kind: .ReviewPattern,
+                summary: "Check lstat NotFound vs Denied errors",
+                paths: ["apps/ops/src/skill.blood"],
+                tags: ["fs", "errors"],
+                supersedes: .Some(l1.id.clone()),
+                now: "2026-12-31T10:02:00Z",
+            },
+        )?
+        let g1 = append_lesson(
+            mut global_mem.lessons,
+            NewLessonInput {
+                scope: .Global,
+                kind: .Gotcha,
+                summary: "Always cap timeout_sec before multiplying to ns",
+                tags: ["timeout"],
+                now: "2026-12-31T10:03:00Z",
+            },
+        )?
+
+        save_repo_memory_in(ops_root, repo_mem)?
+        save_global_memory_in(ops_root, global_mem)?
+
+        let reloaded_repo = load_repo_memory_in(ops_root, "/repos/app")?
+        let reloaded_global = load_global_memory_in(ops_root)?
+
+        let all_active = rank_lessons(
+            reloaded_repo.lessons.view_of(),
+            reloaded_global.lessons.view_of(),
+            .None,
+            [],
+            10u64,
+        )
+        assert all_active.len() == 3
+        for l in all_active {
+            assert l.id != l1.id
+        }
+
+        let changed: Vec<str> = ["apps/ops/src/skill.blood"]
+        let for_review = select_review_lessons(
+            reloaded_repo.lessons.view_of(),
+            reloaded_global.lessons.view_of(),
+            changed.view_of(),
+            5u64,
+        )
+        assert for_review.len() == 1
+        assert for_review[0].id == l3.id
+
+        assert mark_lesson_forgotten(mut reloaded_global.lessons, g1.id)
+        let after_forget = rank_lessons(
+            reloaded_repo.lessons.view_of(),
+            reloaded_global.lessons.view_of(),
+            .Some("timeout_sec"),
+            [],
+            5u64,
+        )
+        assert after_forget.is_empty()
+        let _ = l2
+    }
+}
+
+priv fn store_test_state(id: str, slug: str, worktree: str, status: MissionStatus, created_at: str) -> MissionState {
+    let state = new_mission_state(
+        make_test_spec(false),
+        NewMissionParams {
+            id: id.clone(),
+            repo: "/repos/app",
+            worktree: worktree.clone(),
+            worktree_managed: false,
+            branch: "main",
+            base_commit: "1111aaaa",
+            session_id: .None,
+            now: created_at.clone(),
+        },
+    )
+    state.slug = slug.clone()
+    state.status = status
+    state
+}

@@ -3,16 +3,24 @@ namespace ops
 priv const MAX_SLUG_LEN: u64 = 64u64
 priv const MAX_GATE_TIMEOUT_SEC: u64 = 86400u64
 
-pub fn is_valid_slug_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+pub struct NewMissionParams {
+    pub id: str,
+    pub repo: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub branch: str,
+    pub base_commit: str,
+    pub session_id: Option<str>,
+    pub now: str,
 }
 
-pub fn is_valid_gate_name_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z')
-        || (b >= 'A' && b <= 'Z')
-        || (b >= '0' && b <= '9')
-        || b == '-'
-        || b == '_'
+pub fn validate_init_spec(spec: InitSpec) fails { Error } {
+    validate_slug(spec.slug)?
+    if spec.objective.trim().is_empty() {
+        fail .InvalidSpec { detail: "objective must not be empty" }
+    }
+    validate_init_tasks(spec.tasks.view_of())?
+    validate_init_gates(spec.gates.view_of())?
 }
 
 pub fn validate_slug(slug: str) fails { Error } {
@@ -51,68 +59,6 @@ pub fn validate_gate_name(name: str) fails { Error } {
             }
         }
     }
-}
-
-pub fn validate_init_spec(spec: InitSpec) fails { Error } {
-    validate_slug(spec.slug)?
-    if spec.objective.trim().is_empty() {
-        fail .InvalidSpec { detail: "objective must not be empty" }
-    }
-    if spec.tasks.is_empty() {
-        fail .InvalidSpec { detail: "spec must define at least one task" }
-    }
-
-    for i in 0..spec.tasks.len() {
-        let task = spec.tasks[i]
-        let expected_id = i + 1u64
-        if task.id != expected_id {
-            fail .InvalidSpec {
-                detail: "tasks must be numbered sequentially starting at 1 (expected ${expected_id}, got ${task.id})",
-            }
-        }
-        if task.title.trim().is_empty() {
-            fail .InvalidSpec { detail: "task ${task.id} title must not be empty" }
-        }
-        if task.criteria.is_empty() {
-            fail .InvalidSpec {
-                detail: "task ${task.id} must define at least one acceptance criterion",
-            }
-        }
-        for c in task.criteria {
-            if c.trim().is_empty() {
-                fail .InvalidSpec {
-                    detail: "task ${task.id} contains an empty acceptance criterion",
-                }
-            }
-        }
-    }
-
-    let seen_gates: Set<str> = Set.new()
-    for gate in spec.gates {
-        validate_gate_name(gate.name)?
-        if !seen_gates.insert(gate.name.clone()) {
-            fail .InvalidSpec { detail: "duplicate gate name: ${gate.name}" }
-        }
-        if gate.command.trim().is_empty() {
-            fail .InvalidSpec { detail: "gate '${gate.name}' command must not be empty" }
-        }
-        if gate.timeout_sec == 0u64 || gate.timeout_sec > MAX_GATE_TIMEOUT_SEC {
-            fail .InvalidSpec {
-                detail: "gate '${gate.name}' timeout_sec must be in 1..=${MAX_GATE_TIMEOUT_SEC}",
-            }
-        }
-    }
-}
-
-pub struct NewMissionParams {
-    pub id: str,
-    pub repo: str,
-    pub worktree: str,
-    pub worktree_managed: bool,
-    pub branch: str,
-    pub base_commit: str,
-    pub session_id: Option<str>,
-    pub now: str,
 }
 
 pub fn new_mission_state(spec: InitSpec, params: NewMissionParams) -> MissionState {
@@ -167,18 +113,6 @@ pub fn ensure_running(state: MissionState) fails { Error } {
     }
 }
 
-priv fn baseline_failed(gate_name: str, baseline: [GateRun]) -> bool {
-    for run in baseline {
-        if run.gate == gate_name {
-            return match run.status {
-                .NewFailure | .PreExistingFailure => true,
-                .Passed | .TimedOut => false,
-            }
-        }
-    }
-    false
-}
-
 /// Classifies a gate run against the recorded baseline.
 /// Timeouts are always `.TimedOut` (inconclusive — never a failure).
 /// A non-zero exit that also failed in baseline is `.PreExistingFailure`.
@@ -222,18 +156,7 @@ pub fn find_task_index(state: MissionState, task_id: u64) -> u64 fails { Error }
 
 pub fn record_baseline(mut state: MissionState, move runs: Vec<GateRun>, now: str) fails { Error } {
     ensure_running(state)?
-    if !state.baseline.is_empty() {
-        fail .InvalidArgument {
-            detail: "baseline gates have already been recorded for mission ${state.id}",
-        }
-    }
-    for t in state.tasks {
-        if !(t.status is .Pending) {
-            fail .InvalidArgument {
-                detail: "cannot record baseline after tasks have already been verified or parked",
-            }
-        }
-    }
+    ensure_can_record_baseline(state)?
     state.baseline = move runs
     state.updated_at = now.clone()
 }
@@ -258,25 +181,6 @@ pub fn record_final_gates(
     ensure_running(state)?
     state.final_review.last_gate_run = move runs
     state.updated_at = now.clone()
-}
-
-priv fn append_note_and_findings(
-    mut task: TaskState,
-    note: Option<str>,
-    move findings: Vec<str>,
-) {
-    if note is .Some(n) {
-        let trimmed = n.trim()
-        if !trimmed.is_empty() {
-            task.notes.push(trimmed)
-        }
-    }
-    for f in move findings {
-        let trimmed = f.trim()
-        if !trimmed.is_empty() {
-            task.findings.push(trimmed)
-        }
-    }
 }
 
 pub fn apply_task_verify(
@@ -368,6 +272,43 @@ pub fn apply_abort(
     state.updated_at = now.clone()
 }
 
+pub fn apply_close(
+    mut state: MissionState,
+    target_status: MissionStatus,
+    now: str,
+) fails { Error } {
+    ensure_running(state)?
+    match target_status {
+        .Completed => {
+            ensure_no_pending_tasks(state)?
+            ensure_final_gates_passing(state)?
+        },
+        .Stopped => (),
+        .Running | .Canceled => fail .InvalidArgument {
+            detail: "close --status must be 'completed' or 'stopped'",
+        },
+    }
+
+    state.status = target_status
+    state.closed_at = .Some(now.clone())
+    state.updated_at = now.clone()
+}
+
+pub fn ensure_can_record_baseline(state: MissionState) fails { Error } {
+    if !state.baseline.is_empty() {
+        fail .InvalidArgument {
+            detail: "baseline gates have already been recorded for mission ${state.id}",
+        }
+    }
+    for t in state.tasks {
+        if !(t.status is .Pending) {
+            fail .InvalidArgument {
+                detail: "cannot record baseline after tasks have already been verified or parked",
+            }
+        }
+    }
+}
+
 pub fn has_blocking_gate_runs(runs: [GateRun]) -> Option<str> {
     let failing: Vec<str> = []
     for run in runs {
@@ -381,68 +322,6 @@ pub fn has_blocking_gate_runs(runs: [GateRun]) -> Option<str> {
         return .None
     }
     .Some(std.text.join(failing, ", "))
-}
-
-pub fn apply_close(
-    mut state: MissionState,
-    target_status: MissionStatus,
-    now: str,
-) fails { Error } {
-    ensure_running(state)?
-    match target_status {
-        .Completed => {
-            let pending: Vec<str> = []
-            for t in state.tasks {
-                if t.status is .Pending {
-                    pending.push("#${t.id}")
-                }
-            }
-            if !pending.is_empty() {
-                let list = std.text.join(pending, ", ")
-                fail .FinalGatesNotPassing {
-                    detail: "tasks still pending: ${list} (verify or park all tasks, or close with --status stopped)",
-                }
-            }
-            if !state.gates.is_empty() {
-                if state.final_review.last_gate_run.is_empty() {
-                    fail .FinalGatesNotPassing {
-                        detail: "final gates have not been run yet (run `ops gate final` first)",
-                    }
-                }
-                let missing: Vec<str> = []
-                for g in state.gates {
-                    let found = false
-                    for run in state.final_review.last_gate_run {
-                        if run.gate == g.name {
-                            found = true
-                        }
-                    }
-                    if !found {
-                        missing.push(g.name.clone())
-                    }
-                }
-                if !missing.is_empty() {
-                    let list = std.text.join(missing, ", ")
-                    fail .FinalGatesNotPassing {
-                        detail: "missing final gate results for: ${list}",
-                    }
-                }
-                if has_blocking_gate_runs(state.final_review.last_gate_run.view_of()) is .Some(bad) {
-                    fail .FinalGatesNotPassing {
-                        detail: "final gates not passing: ${bad}",
-                    }
-                }
-            }
-        },
-        .Stopped => (),
-        .Running | .Canceled => fail .InvalidArgument {
-            detail: "close --status must be 'completed' or 'stopped'",
-        },
-    }
-
-    state.status = target_status
-    state.closed_at = .Some(now.clone())
-    state.updated_at = now.clone()
 }
 
 pub fn check_git_guardrails(
@@ -487,4 +366,144 @@ pub fn mission_phase(state: MissionState) -> str {
         return "final_gates"
     }
     "final_review"
+}
+
+priv fn validate_init_tasks(tasks: [InitTaskSpec]) fails { Error } {
+    if tasks.is_empty() {
+        fail .InvalidSpec { detail: "spec must define at least one task" }
+    }
+    for i in 0..tasks.len() {
+        let task = tasks[i]
+        let expected_id = i + 1u64
+        if task.id != expected_id {
+            fail .InvalidSpec {
+                detail: "tasks must be numbered sequentially starting at 1 (expected ${expected_id}, got ${task.id})",
+            }
+        }
+        if task.title.trim().is_empty() {
+            fail .InvalidSpec { detail: "task ${task.id} title must not be empty" }
+        }
+        if task.criteria.is_empty() {
+            fail .InvalidSpec {
+                detail: "task ${task.id} must define at least one acceptance criterion",
+            }
+        }
+        for c in task.criteria {
+            if c.trim().is_empty() {
+                fail .InvalidSpec {
+                    detail: "task ${task.id} contains an empty acceptance criterion",
+                }
+            }
+        }
+    }
+}
+
+priv fn validate_init_gates(gates: [GateSpec]) fails { Error } {
+    let seen_gates: Set<str> = Set.new()
+    for gate in gates {
+        validate_gate_name(gate.name)?
+        if !seen_gates.insert(gate.name.clone()) {
+            fail .InvalidSpec { detail: "duplicate gate name: ${gate.name}" }
+        }
+        if gate.command.trim().is_empty() {
+            fail .InvalidSpec { detail: "gate '${gate.name}' command must not be empty" }
+        }
+        if gate.timeout_sec == 0u64 || gate.timeout_sec > MAX_GATE_TIMEOUT_SEC {
+            fail .InvalidSpec {
+                detail: "gate '${gate.name}' timeout_sec must be in 1..=${MAX_GATE_TIMEOUT_SEC}",
+            }
+        }
+    }
+}
+
+priv fn ensure_no_pending_tasks(state: MissionState) fails { Error } {
+    let pending: Vec<str> = []
+    for t in state.tasks {
+        if t.status is .Pending {
+            pending.push("#${t.id}")
+        }
+    }
+    if !pending.is_empty() {
+        let list = std.text.join(pending, ", ")
+        fail .FinalGatesNotPassing {
+            detail: "tasks still pending: ${list} (verify or park all tasks, or close with --status stopped)",
+        }
+    }
+}
+
+priv fn ensure_final_gates_passing(state: MissionState) fails { Error } {
+    if state.gates.is_empty() {
+        return
+    }
+    if state.final_review.last_gate_run.is_empty() {
+        fail .FinalGatesNotPassing {
+            detail: "final gates have not been run yet (run `ops gate final` first)",
+        }
+    }
+    let missing: Vec<str> = []
+    for g in state.gates {
+        let found = false
+        for run in state.final_review.last_gate_run {
+            if run.gate == g.name {
+                found = true
+            }
+        }
+        if !found {
+            missing.push(g.name.clone())
+        }
+    }
+    if !missing.is_empty() {
+        let list = std.text.join(missing, ", ")
+        fail .FinalGatesNotPassing {
+            detail: "missing final gate results for: ${list}",
+        }
+    }
+    if has_blocking_gate_runs(state.final_review.last_gate_run.view_of()) is .Some(bad) {
+        fail .FinalGatesNotPassing {
+            detail: "final gates not passing: ${bad}",
+        }
+    }
+}
+
+priv fn baseline_failed(gate_name: str, baseline: [GateRun]) -> bool {
+    for run in baseline {
+        if run.gate == gate_name {
+            return match run.status {
+                .NewFailure | .PreExistingFailure => true,
+                .Passed | .TimedOut => false,
+            }
+        }
+    }
+    false
+}
+
+priv fn append_note_and_findings(
+    mut task: TaskState,
+    note: Option<str>,
+    move findings: Vec<str>,
+) {
+    if note is .Some(n) {
+        let trimmed = n.trim()
+        if !trimmed.is_empty() {
+            task.notes.push(trimmed)
+        }
+    }
+    for f in move findings {
+        let trimmed = f.trim()
+        if !trimmed.is_empty() {
+            task.findings.push(trimmed)
+        }
+    }
+}
+
+priv fn is_valid_slug_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+priv fn is_valid_gate_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
 }

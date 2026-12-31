@@ -1,0 +1,105 @@
+namespace ops
+
+pub fn list_missions(
+    cwd: str,
+    repo_only: bool,
+) -> Vec<MissionListItem> needs { MissionStore, Git, Sap } fails { Error } {
+    let all = MissionStore.list_missions()?
+    let filter_repo: Option<str> = if repo_only { resolve_current_repo(cwd) } else { .None }
+
+    let items: Vec<MissionListItem> = []
+    for m in all {
+        if filter_repo is .Some(ref_repo) {
+            if normalize_dir_path(m.state.repo) != ref_repo {
+                continue
+            }
+        }
+        items.push(MissionListItem {
+            id: m.state.id.clone(),
+            slug: m.state.slug.clone(),
+            status: m.state.status,
+            phase: mission_phase(m.state),
+            repo: m.state.repo.clone(),
+            worktree: m.state.worktree.clone(),
+            branch: m.state.branch.clone(),
+            created_at: m.state.created_at.clone(),
+        })
+    }
+    items
+}
+
+pub fn show_mission(query: Option<str>) -> ShowOutcome needs { MissionStore, Picker } fails { Error } {
+    let stored = select_mission(query)?
+    let debrief_md = MissionStore.read_debrief(stored.dir)?
+    ShowOutcome { stored, debrief_md }
+}
+
+pub fn read_mission_log(
+    query: Option<str>,
+    gate_query: Option<str>,
+) -> str needs { MissionStore, Picker } fails { Error } {
+    let stored = select_mission(query)?
+    let logs = MissionStore.list_log_files(stored.dir)?
+    if logs.is_empty() {
+        fail .MissionNotFound { query: "no gate logs in ${stored.state.id}" }
+    }
+
+    let chosen_name = match gate_query {
+        .Some(gq) => match_log_filename(logs.view_of(), gq, stored.state.id)?,
+        .None => {
+            let .Some(picked) = Picker.pick_log(logs.view_of())? else {
+                fail .Cancelled
+            }
+            picked
+        },
+    }
+
+    MissionStore.read_log_file(stored.dir, chosen_name)?
+}
+
+priv fn select_mission(query: Option<str>) -> StoredMission needs { MissionStore, Picker } fails { Error } {
+    match query {
+        .Some(q) => MissionStore.resolve_mission(q)?,
+        .None => {
+            let all = MissionStore.list_missions()?
+            if all.is_empty() {
+                fail .MissionNotFound { query: "(no missions recorded)" }
+            }
+            let .Some(picked) = Picker.pick_mission(all.view_of())? else {
+                fail .Cancelled
+            }
+            picked
+        },
+    }
+}
+
+priv fn match_log_filename(logs: [str], gate_query: str, mission_id: str) -> str fails { Error } {
+    let exact: Option<str> = .None
+    let with_ext: Option<str> = .None
+    let substr_matches: Vec<str> = []
+    for name in logs {
+        if name == gate_query {
+            exact = .Some(name.clone())
+        } else if name == "${gate_query}.log" {
+            with_ext = .Some(name.clone())
+        } else if name.contains(gate_query) {
+            substr_matches.push(name.clone())
+        }
+    }
+    if exact is .Some(found) {
+        return found
+    }
+    if with_ext is .Some(found) {
+        return found
+    }
+    if substr_matches.len() == 1u64 {
+        return substr_matches[0].clone()
+    }
+    if substr_matches.len() > 1u64 {
+        let choices = std.text.join(substr_matches, ", ")
+        fail .InvalidArgument {
+            detail: "ambiguous gate log '${gate_query}' (matches: ${choices}); pass a full log filename",
+        }
+    }
+    fail .MissionNotFound { query: "gate log '${gate_query}' in ${mission_id}" }
+}

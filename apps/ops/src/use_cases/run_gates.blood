@@ -1,0 +1,195 @@
+namespace ops
+
+@derive(Eq, Show)
+pub struct GateOptions {
+    pub worktree: Option<str> = .None,
+    pub intent_to_add: bool = false,
+    pub timeout_override: Option<u64> = .None,
+}
+
+pub fn run_gate_baseline(
+    cwd: str,
+    options: GateOptions,
+) -> GateBatchOutcome needs { MissionStore, Host, Git, GateRunner } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
+    let stored = require_active_mission(wt)?
+    let (runs, warnings) = execute_gate_batch(
+        stored,
+        "baseline",
+        true,
+        options.intent_to_add,
+        options.timeout_override,
+    )?
+    let state = stored.state
+    record_baseline(mut state, runs.clone(), Host.now_rfc3339())?
+    MissionStore.save_state(stored.dir, state)?
+
+    let (_, has_timeout) = summarize_gate_runs(runs.view_of())
+    GateBatchOutcome {
+        mission_id: state.id,
+        mode: "baseline",
+        runs,
+        has_new_failure: false,
+        has_timeout,
+        warnings,
+    }
+}
+
+pub fn run_task_gates(
+    cwd: str,
+    task_id: u64,
+    options: GateOptions,
+) -> GateBatchOutcome needs { MissionStore, Host, Git, GateRunner } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
+    let stored = require_active_mission(wt)?
+    let idx = find_task_index(stored.state, task_id)?
+    let run_num = stored.state.tasks[idx].reworks_used + 1u64
+
+    let (runs, warnings) = execute_gate_batch(
+        stored,
+        "task-${task_id}-run-${run_num}",
+        false,
+        options.intent_to_add,
+        options.timeout_override,
+    )?
+    let state = stored.state
+    record_task_gates(mut state, task_id, runs.clone(), Host.now_rfc3339())?
+    MissionStore.save_state(stored.dir, state)?
+
+    let (has_new, has_timeout) = summarize_gate_runs(runs.view_of())
+    GateBatchOutcome {
+        mission_id: state.id,
+        mode: "task-${task_id}",
+        runs,
+        has_new_failure: has_new,
+        has_timeout,
+        warnings,
+    }
+}
+
+pub fn run_final_gates(
+    cwd: str,
+    options: GateOptions,
+) -> GateBatchOutcome needs { MissionStore, Host, Git, GateRunner } fails { Error } {
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
+    let stored = require_active_mission(wt)?
+    let run_num = stored.state.final_review.reworks_used + 1u64
+
+    let (runs, warnings) = execute_gate_batch(
+        stored,
+        "final-run-${run_num}",
+        false,
+        options.intent_to_add,
+        options.timeout_override,
+    )?
+    let state = stored.state
+    record_final_gates(mut state, runs.clone(), Host.now_rfc3339())?
+    MissionStore.save_state(stored.dir, state)?
+
+    let (has_new, has_timeout) = summarize_gate_runs(runs.view_of())
+    GateBatchOutcome {
+        mission_id: state.id,
+        mode: "final",
+        runs,
+        has_new_failure: has_new,
+        has_timeout,
+        warnings,
+    }
+}
+
+priv fn execute_gate_batch(
+    stored: StoredMission,
+    log_prefix: str,
+    is_baseline: bool,
+    intent_to_add: bool,
+    timeout_override: Option<u64>,
+) -> (Vec<GateRun>, Vec<str>) needs { MissionStore, Host, Git, GateRunner } fails { Error } {
+    let state = stored.state
+    ensure_running(state)?
+    if is_baseline {
+        ensure_can_record_baseline(state)?
+    } else if !state.gates.is_empty() && state.baseline.is_empty() {
+        fail .InvalidArgument {
+            detail: "baseline gates have not been recorded yet (run `ops gate baseline` first)",
+        }
+    }
+    if timeout_override is .Some(sec) {
+        if sec == 0u64 || sec > 86400u64 {
+            fail .InvalidArgument { detail: "--timeout must be in 1..=86400 seconds" }
+        }
+    }
+    check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
+
+    let warnings = check_flake_untracked(state.worktree, intent_to_add)?
+    let runs: Vec<GateRun> = []
+
+    for gate in state.gates {
+        let timeout_sec = timeout_override ?? gate.timeout_sec
+        let exec = GateRunner.run_gate(state.worktree, gate.command, timeout_sec)?
+        let status = if is_baseline {
+            classify_baseline_result(exec.exit_code, exec.timed_out)
+        } else {
+            classify_gate_result(gate.name, exec.exit_code, exec.timed_out, state.baseline.view_of())
+        }
+        let rel_log = "logs/${log_prefix}-${gate.name}.log"
+        MissionStore.write_gate_log(
+            stored.dir,
+            rel_log,
+            GateLogEntry {
+                command: gate.command.clone(),
+                stdout: exec.stdout,
+                stderr: exec.stderr,
+                timed_out: exec.timed_out,
+            },
+        )?
+        runs.push(GateRun {
+            gate: gate.name.clone(),
+            command: gate.command.clone(),
+            status,
+            exit_code: exec.exit_code,
+            signal: exec.signal,
+            elapsed_ms: exec.elapsed_ms,
+            log: rel_log,
+            ran_at: Host.now_rfc3339(),
+        })
+    }
+
+    (runs, warnings)
+}
+
+priv fn check_flake_untracked(
+    worktree: str,
+    intent_to_add: bool,
+) -> Vec<str> needs { Host, Git } fails { Error } {
+    let warnings: Vec<str> = []
+    if !Host.file_exists(std.path.join(worktree, "flake.nix")) {
+        return warnings
+    }
+    let untracked = Git.untracked_files(worktree)?
+    if untracked.is_empty() {
+        return warnings
+    }
+    if intent_to_add {
+        Git.add_intent(worktree, untracked.view_of())?
+        warnings.push("staged ${untracked.len()} untracked file(s) with `git add -N` for flake.nix visibility")
+    } else {
+        warnings.push(
+            "flake.nix detected with ${untracked.len()} untracked file(s); Nix will ignore them until staged (rerun with --intent-to-add)",
+        )
+    }
+    warnings
+}
+
+priv fn summarize_gate_runs(runs: [GateRun]) -> (bool, bool) {
+    let has_new = false
+    let has_timeout = false
+    for r in runs {
+        if r.status is .NewFailure {
+            has_new = true
+        }
+        if r.status is .TimedOut {
+            has_timeout = true
+        }
+    }
+    (has_new, has_timeout)
+}

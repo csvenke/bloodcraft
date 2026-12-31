@@ -1,0 +1,9 @@
+namespace ops
+
+test "build_sap_add_args includes optional --type, --detach, and --move flags" {
+    assert build_sap_add_args("my-slug", SapAddOptions {}) == ["add", "my-slug", "-p"]
+    assert build_sap_add_args(
+        "my-slug",
+        SapAddOptions { branch_type: .Some("fix"), detached: true, move_changes: true },
+    ) == ["add", "my-slug", "-p", "--type", "fix", "--detach", "--move"]
+}

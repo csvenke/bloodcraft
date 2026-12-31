@@ -1,69 +1,5 @@
 namespace ops
 
-pub service Git {
-    fn toplevel(cwd: str) -> str fails { Error }
-    fn head_commit(dir: str) -> str fails { Error }
-    fn current_branch(dir: str) -> str fails { Error }
-    fn default_branch(dir: str) -> str fails { Error }
-    fn is_clean(dir: str) -> bool fails { Error }
-    fn status_porcelain(dir: str) -> Vec<str> fails { Error }
-    fn changed_files(dir: str) -> Vec<str> fails { Error }
-    fn untracked_files(dir: str) -> Vec<str> fails { Error }
-    fn intent_to_add_files(dir: str) -> Vec<str> fails { Error }
-    fn add_intent(dir: str, files: [str]) fails { Error }
-}
-
-priv fn git_in(dir: str, move args: Vec<str>) -> process.CommandSpec {
-    let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
-    process.CommandSpec { program: "git", args, cwd }
-}
-
-priv fn run_git_capture(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
-    try { process.run_capture(git_in(dir, move args))? } catch {
-        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
-    }
-}
-
-priv fn run_git_capture_raw(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
-    try { process.run_capture_raw(git_in(dir, move args))? } catch {
-        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
-    }
-}
-
-pub fn parse_nul_records(raw: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for part in raw.split("\x00") {
-        if !part.is_empty() {
-            out.push(part.clone())
-        }
-    }
-    out
-}
-
-pub fn parse_porcelain_lines(raw: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for line in raw.lines() {
-        if !line.is_empty() {
-            out.push(line.clone())
-        }
-    }
-    out
-}
-
-/// Parses `git status --porcelain=v1 -z` (or line-split porcelain) records to extract
-/// intent-to-add (`git add -N`) paths. In porcelain v1, `git add -N` marks a file with
-/// space in column 0 and `A` in column 1 (` A <path>`).
-pub fn parse_intent_to_add_from_porcelain(lines: [str]) -> Vec<str> {
-    let out: Vec<str> = []
-    for line in lines {
-        if line.len() > 3u64 && line.byte(0) == ' ' && line.byte(1) == 'A' && line.byte(2) == ' ' {
-            out.push(line[3..line.len()].clone())
-        }
-    }
-    out.sort()
-    out
-}
-
 pub layer Git.Live: Git needs { std.sys.Process } {
     fn toplevel(cwd: str) -> str fails { Error } {
         try { run_git_capture(cwd, ["rev-parse", "--show-toplevel"])? } catch {
@@ -131,5 +67,46 @@ pub layer Git.Live: Git needs { std.sys.Process } {
             args.push(f.clone())
         }
         let _ = run_git_capture(dir, move args)?
+    }
+}
+
+priv fn parse_nul_records(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in raw.split("\x00") {
+        if !part.is_empty() {
+            out.push(part.clone())
+        }
+    }
+    out
+}
+
+/// Parses `git status --porcelain=v1 -z` (or line-split porcelain) records to extract
+/// intent-to-add (`git add -N`) paths. In porcelain v1, `git add -N` marks a file with
+/// space in column 0 and `A` in column 1 (` A <path>`).
+priv fn parse_intent_to_add_from_porcelain(lines: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines {
+        if line.len() > 3u64 && line.byte(0) == ' ' && line.byte(1) == 'A' && line.byte(2) == ' ' {
+            out.push(line[3..line.len()].clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn git_in(dir: str, move args: Vec<str>) -> process.CommandSpec {
+    let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
+    process.CommandSpec { program: "git", args, cwd }
+}
+
+priv fn run_git_capture(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    try { process.run_capture(git_in(dir, move args))? } catch {
+        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+    }
+}
+
+priv fn run_git_capture_raw(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    try { process.run_capture_raw(git_in(dir, move args))? } catch {
+        process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
     }
 }

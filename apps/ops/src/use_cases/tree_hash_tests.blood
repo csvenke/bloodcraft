@@ -1,0 +1,66 @@
+namespace ops
+
+test "compute_tree_hash is deterministic and detects file content edits" {
+    provide { std.sys.MemFs(), std.sys.Env.Empty, std.sys.Stdio.Capture, std.sys.Clock.Fixed, Host.Live } {
+        std.sys.Fs.make_dir_all("/wt/src")?
+        std.sys.write_text("/wt/src/a.blood", "v1")?
+        std.sys.write_text("/wt/src/new.blood", "hello")?
+
+        let h1 = provide {
+            FakeTreeGit(
+                "abc123",
+                [" M src/a.blood", "?? src/new.blood"],
+                ["src/a.blood"],
+                ["src/new.blood"],
+            )
+        } {
+            compute_tree_hash("/wt")?
+        }
+
+        let h2 = provide {
+            FakeTreeGit(
+                "abc123",
+                [" M src/a.blood", "?? src/new.blood"],
+                ["src/a.blood"],
+                ["src/new.blood"],
+            )
+        } {
+            compute_tree_hash("/wt")?
+        }
+        assert h1 == h2
+        assert h1.len() == 64u64
+
+        std.sys.write_text("/wt/src/a.blood", "v2")?
+        let h3 = provide {
+            FakeTreeGit(
+                "abc123",
+                [" M src/a.blood", "?? src/new.blood"],
+                ["src/a.blood"],
+                ["src/new.blood"],
+            )
+        } {
+            compute_tree_hash("/wt")?
+        }
+        assert h3 != h1
+    }
+}
+
+priv layer FakeTreeGit(
+    head: str,
+    porcelain: Vec<str>,
+    changed: Vec<str>,
+    untracked: Vec<str>,
+): Git {
+    fn toplevel(_cwd: str) -> str fails { Error } { "/wt" }
+    fn head_commit(_dir: str) -> str fails { Error } { head.clone() }
+    fn current_branch(_dir: str) -> str fails { Error } { "feature/x" }
+    fn default_branch(_dir: str) -> str fails { Error } { "master" }
+    fn is_clean(_dir: str) -> bool fails { Error } { porcelain.is_empty() }
+    fn status_porcelain(_dir: str) -> Vec<str> fails { Error } { porcelain.clone() }
+    fn changed_files(_dir: str) -> Vec<str> fails { Error } { changed.clone() }
+    fn untracked_files(_dir: str) -> Vec<str> fails { Error } { untracked.clone() }
+    fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } {
+        parse_intent_to_add_from_porcelain(porcelain.view_of())
+    }
+    fn add_intent(_dir: str, _files: [str]) fails { Error } {}
+}
