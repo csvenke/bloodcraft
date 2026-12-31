@@ -237,52 +237,80 @@ priv fn gen_token(mut tape: std.Tape) -> str {
     out
 }
 
-test "prop: parse_porcelain roundtrips generated blocks" (_seed: u64, mut tape: std.Tape) {
-    let count = tape.pick(9)
-    let raw = ""
-    let expected_paths: Vec<str> = []
-    let expected_prunable: u64 = 0
+test "verify: parse_porcelain round-trips generated worktree blocks across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "bare")
+    rt.expect(.Sometimes, "detached")
+    rt.expect(.Sometimes, "named_branch")
+    rt.expect(.Sometimes, "locked")
+    rt.expect(.Sometimes, "prunable")
 
-    for _ in 0..count {
-        let name = gen_token(mut tape)
-        let path = "/repos/test/${name}"
-        let head = "abcdef1234567890"
-        let is_bare = tape.pick(2) == 1
-        let is_locked = tape.pick(2) == 1
-        let is_prunable = !is_bare && tape.pick(2) == 1
+    let proof = verify.simulate_with(
+        "parse_porcelain",
+        verify.CampaignOptions { seed: 53u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let count = tape.pick(9)
+        let raw = ""
+        let expected: Vec<Worktree> = []
 
-        raw.push("worktree ${path}\n")
-        if is_bare {
-            raw.push("bare\n")
-        } else {
-            raw.push("HEAD ${head}\n")
-            if tape.pick(2) == 1 {
-                raw.push("branch refs/heads/feature/${name}\n")
+        for _ in 0..count {
+            let name = gen_token(mut tape)
+            let path = "/repos/test/${name}"
+            let head = "abcdef1234567890"
+            let is_bare = tape.pick(2) == 1
+            let is_locked = tape.pick(2) == 1
+            let is_prunable = !is_bare && tape.pick(2) == 1
+            let branch: Option<str> = .None
+            let detached = false
+
+            raw.push("worktree ${path}\n")
+            if is_bare {
+                raw.push("bare\n")
+                let _ = rt.sometimes("bare", true)
             } else {
-                raw.push("detached\n")
+                raw.push("HEAD ${head}\n")
+                if tape.pick(2) == 1 {
+                    let b = "feature/${name}"
+                    raw.push("branch refs/heads/${b}\n")
+                    branch = .Some(b)
+                    let _ = rt.sometimes("named_branch", true)
+                } else {
+                    raw.push("detached\n")
+                    detached = true
+                    let _ = rt.sometimes("detached", true)
+                }
             }
-        }
-        if is_locked {
-            raw.push("locked\n")
-        }
-        if is_prunable {
-            raw.push("prunable missing\n")
-            expected_prunable += 1
-        }
-        raw.push("\n")
-        expected_paths.push(move path)
-    }
+            if is_locked {
+                raw.push("locked\n")
+                let _ = rt.sometimes("locked", true)
+            }
+            if is_prunable {
+                raw.push("prunable missing\n")
+                let _ = rt.sometimes("prunable", true)
+            }
+            raw.push("\n")
 
-    let parsed = parse_porcelain(raw)
-    assert parsed.len() == expected_paths.len()
-    let actual_prunable: u64 = 0
-    for i in 0..parsed.len() {
-        assert parsed[i].path == expected_paths[i]
-        if parsed[i].prunable {
-            actual_prunable += 1
+            expected.push(Worktree {
+                path,
+                head: if is_bare { "" } else { head },
+                branch,
+                bare: is_bare,
+                detached,
+                locked: is_locked,
+                lock_reason: .None,
+                prunable: is_prunable,
+                prunable_reason: if is_prunable { .Some("missing") } else { .None },
+            })
         }
+
+        let parsed = parse_porcelain(raw)
+        if parsed != expected {
+            return verify.Check.fail("porcelain", .Custom("mismatch"), "got ${parsed.len()} want ${expected.len()}")
+        }
+        .Pass
     }
-    assert actual_prunable == expected_prunable
+    proof.assert_ok()
 }
 
 test "random_worktree_name_at produces valid safe names" {
@@ -336,43 +364,85 @@ test "filter_available_branches excludes checked-out and local-overlapping remot
     assert format_branch_list(res) == ["feature/draft", "fix/a", "feature/review  (remote)"]
 }
 
-test "prop: filter_available_branches never leaks checked-out branches or overlaps local and remote" (_seed: u64, mut tape: std.Tape) {
-    let pool = ["main", "dev", "feature/a", "feature/b", "fix/c", "release/v1"]
-    let local: Vec<str> = []
-    let remote: Vec<str> = []
-    let wts: Vec<Worktree> = []
-    let checked_out: Set<str> = Set.new()
+test "verify: filter_available_branches matches exact set-difference oracle across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "excluded_checked_out")
+    rt.expect(.Sometimes, "deduped_local_and_remote")
+    rt.expect(.Sometimes, "remote_only")
 
-    for name in pool {
-        if tape.pick(2) == 1 {
-            local.push(name.clone())
-        }
-        if tape.pick(2) == 1 {
-            remote.push(name.clone())
-        }
-        if tape.pick(3) == 1 {
-            let _ = checked_out.insert(name.clone())
-            wts.push(Worktree {
-                path: "/r/${name}",
-                head: "abc",
-                branch: .Some(name.clone()),
-                bare: false,
-                detached: false,
-                locked: false,
-                lock_reason: .None,
-                prunable: false,
-                prunable_reason: .None,
-            })
-        }
-    }
+    let proof = verify.simulate_with(
+        "filter_available_branches",
+        verify.CampaignOptions { seed: 59u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let pool: [str; 6] = ["main", "dev", "feature/a", "feature/b", "fix/c", "release/v1"]
+        let local: Vec<str> = []
+        let remote: Vec<str> = []
+        let wts: Vec<Worktree> = []
+        let checked_out: Set<str> = Set.new()
+        let local_set: Set<str> = Set.new()
+        let remote_set: Set<str> = Set.new()
 
-    let res = filter_available_branches(local.view_of(), remote.view_of(), wts.view_of())
-    for b in res.local {
-        assert !checked_out.contains(b)
-        assert !res.remote.contains(b)
+        for name in pool {
+            let in_local = tape.pick(2) == 1
+            let in_remote = tape.pick(2) == 1
+            let is_co = tape.pick(3) == 1
+            if in_local {
+                local.push(name.clone())
+                let _ = local_set.insert(name.clone())
+            }
+            if in_remote {
+                remote.push(name.clone())
+                let _ = remote_set.insert(name.clone())
+            }
+            if is_co {
+                let _ = checked_out.insert(name.clone())
+                wts.push(Worktree {
+                    path: "/r/${name}",
+                    head: "abc",
+                    branch: .Some(name.clone()),
+                    bare: false,
+                    detached: false,
+                    locked: false,
+                    lock_reason: .None,
+                    prunable: false,
+                    prunable_reason: .None,
+                })
+                if in_local || in_remote {
+                    let _ = rt.sometimes("excluded_checked_out", true)
+                }
+            } else if in_local && in_remote {
+                let _ = rt.sometimes("deduped_local_and_remote", true)
+            } else if !in_local && in_remote {
+                let _ = rt.sometimes("remote_only", true)
+            }
+        }
+
+        let res = filter_available_branches(local.view_of(), remote.view_of(), wts.view_of())
+
+        // Exact oracle: res.local = local \ checked_out; res.remote = remote \ (checked_out U local).
+        let want_local: u64 = 0
+        let want_remote: u64 = 0
+        for name in pool {
+            let expect_local = local_set.contains(name) && !checked_out.contains(name)
+            let expect_remote = !expect_local && remote_set.contains(name) && !checked_out.contains(name)
+            if expect_local {
+                want_local += 1
+            }
+            if expect_remote {
+                want_remote += 1
+            }
+            if res.local.contains(name) != expect_local {
+                return verify.Check.fail("local", .Custom("membership"), "local mismatch for ${name}")
+            }
+            if res.remote.contains(name) != expect_remote {
+                return verify.Check.fail("remote", .Custom("membership"), "remote mismatch for ${name}")
+            }
+        }
+        if res.local.len() != want_local || res.remote.len() != want_remote {
+            return verify.Check.fail("oracle", .Custom("count"), "branch counts differ from oracle")
+        }
+        .Pass
     }
-    for b in res.remote {
-        assert !checked_out.contains(b)
-        assert !local.contains(b)
-    }
+    proof.assert_ok()
 }

@@ -149,10 +149,31 @@ test "cmd_pr rejects fork PRs, missing explicit PRs, empty list, and cancelled p
     }
 }
 
-test "prop: parse_pr_number round-trips positive integers" (seed: u64, mut t: std.Tape) {
-    let _ = seed
-    let num = t.pick(999_999) + 1
-    let with_hash = t.pick(2) == 1
-    let raw = if with_hash { "#${num}" } else { "${num}" }
-    assert parse_pr_number(raw)? == num
+test "verify: parse_pr_number round-trips plain and hash-prefixed numbers across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "plain")
+    rt.expect(.Sometimes, "with_hash")
+
+    let proof = verify.simulate_with(
+        "parse_pr_number",
+        verify.CampaignOptions { seed: 61u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let num = t.pick(999_999) + 1
+        let with_hash = t.pick(2) == 1
+        let raw = if with_hash { "#${num}" } else { "${num}" }
+        let got = try { parse_pr_number(raw)? } catch {
+            err => return verify.Check.fail("parse", .Custom("rejected"), "${format_error(err)}"),
+        }
+        if got != num {
+            return verify.Check.fail("parse", .Custom("mismatch"), "got ${got} want ${num}")
+        }
+        if with_hash {
+            let _ = rt.sometimes("with_hash", true)
+        } else {
+            let _ = rt.sometimes("plain", true)
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }
