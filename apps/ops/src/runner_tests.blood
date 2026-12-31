@@ -1,0 +1,28 @@
+namespace ops
+
+test "GateRunner.Live captures output, handles >64KiB stdout without deadlock, and aborts on timeout with partial output" {
+    provide { std.sys.Host, GateRunner.Live } {
+        let ok = GateRunner.run_gate(".", "printf 'hello\\n'; printf 'warn\\n' >&2", 5u64)?
+        assert !ok.timed_out
+        assert ok.exit_code == .Some(0u8)
+        assert ok.stdout == "hello\n"
+        assert ok.stderr == "warn\n"
+
+        // >64KiB stdout must drain without pipe deadlock.
+        let big = GateRunner.run_gate(".", "yes 0123456789 | head -c 200000", 10u64)?
+        assert !big.timed_out
+        assert big.exit_code == .Some(0u8)
+        assert big.stdout.len() == 200000u64
+
+        // Quiet hung gate must time out cleanly without blocking in drain.
+        let hung = GateRunner.run_gate(".", "sleep 10", 1u64)?
+        assert hung.timed_out
+        assert hung.exit_code == .None
+        assert hung.elapsed_ms < 5000u64
+
+        // Partial output before hang is preserved on timeout.
+        let partial = GateRunner.run_gate(".", "printf 'before-hang\\n'; sleep 10", 1u64)?
+        assert partial.timed_out
+        assert partial.stdout.contains("before-hang")
+    }
+}

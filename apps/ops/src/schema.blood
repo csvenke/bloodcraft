@@ -1,0 +1,214 @@
+namespace ops
+
+pub const STATE_SCHEMA_VERSION: u64 = 1u64
+pub const DEFAULT_MAX_REWORKS: u64 = 1u64
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum MissionStatus {
+    Running,
+    Completed,
+    Stopped,
+    Canceled,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum TaskStatus {
+    Pending,
+    Verified,
+    Parked,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub enum GateStatus {
+    Passed,
+    PreExistingFailure,
+    NewFailure,
+    TimedOut,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case", deny_unknown_fields)
+pub struct InitTaskSpec {
+    pub id: u64,
+    pub title: str,
+    pub criteria: Vec<str>,
+    @std.Json(omit_empty)
+    pub files: Vec<str> = [],
+    pub risk: Risk = .Low,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case", deny_unknown_fields)
+pub struct GateSpec {
+    pub name: str,
+    pub command: str,
+    pub timeout_sec: u64,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case", deny_unknown_fields)
+pub struct InitSpec {
+    pub slug: str,
+    pub objective: str,
+    pub plan_md: str,
+    pub tasks: Vec<InitTaskSpec>,
+    @std.Json(omit_empty)
+    pub gates: Vec<GateSpec> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct GateRun {
+    pub gate: str,
+    pub command: str,
+    pub status: GateStatus,
+    @std.Json(omit_empty)
+    pub exit_code: Option<u8> = .None,
+    @std.Json(omit_empty)
+    pub signal: Option<u8> = .None,
+    pub elapsed_ms: u64,
+    pub log: str,
+    pub ran_at: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct TaskState {
+    pub id: u64,
+    pub title: str,
+    pub criteria: Vec<str>,
+    @std.Json(omit_empty)
+    pub files: Vec<str> = [],
+    pub risk: Risk,
+    pub status: TaskStatus,
+    pub reworks_used: u64,
+    pub max_reworks: u64,
+    @std.Json(omit_empty)
+    pub notes: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub findings: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub last_gate_run: Vec<GateRun> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct FinalReviewState {
+    pub reworks_used: u64 = 0u64,
+    pub max_reworks: u64 = DEFAULT_MAX_REWORKS,
+    @std.Json(omit_empty)
+    pub last_gate_run: Vec<GateRun> = [],
+    @std.Json(omit_empty)
+    pub settled_findings: Vec<str> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct AbortSnapshot {
+    @std.Json(omit_empty)
+    pub git_status: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub task_statuses: Vec<str> = [],
+    @std.Json(omit_empty)
+    pub last_gate_summary: Vec<str> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "snake_case")
+pub struct MissionState {
+    pub schema_version: u64,
+    pub id: str,
+    pub slug: str,
+    pub objective: str,
+    pub repo: str,
+    pub worktree: str,
+    pub worktree_managed: bool,
+    pub branch: str,
+    pub base_commit: str,
+    @std.Json(omit_empty)
+    pub session_id: Option<str> = .None,
+    pub status: MissionStatus,
+    pub created_at: str,
+    pub updated_at: str,
+    @std.Json(omit_empty)
+    pub closed_at: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub abort_reason: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub abort_snapshot: Option<AbortSnapshot> = .None,
+    @std.Json(omit_empty)
+    pub gates: Vec<GateSpec> = [],
+    @std.Json(omit_empty)
+    pub baseline: Vec<GateRun> = [],
+    pub tasks: Vec<TaskState>,
+    pub final_review: FinalReviewState,
+    @std.Json(omit_empty)
+    pub tree_snapshots: Map<str, str> = Map.new(),
+}
+
+pub fn mission_status_label(status: MissionStatus) -> str {
+    match status {
+        .Running => "running",
+        .Completed => "completed",
+        .Stopped => "stopped",
+        .Canceled => "canceled",
+    }
+}
+
+pub fn task_status_label(status: TaskStatus) -> str {
+    match status {
+        .Pending => "pending",
+        .Verified => "verified",
+        .Parked => "parked",
+    }
+}
+
+pub fn gate_status_label(status: GateStatus) -> str {
+    match status {
+        .Passed => "passed",
+        .PreExistingFailure => "pre_existing_failure",
+        .NewFailure => "new_failure",
+        .TimedOut => "timed_out",
+    }
+}
+
+pub fn risk_label(risk: Risk) -> str {
+    match risk {
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
+    }
+}
+
+pub fn decode_init_spec(raw: str) -> InitSpec fails { Error } {
+    try { std.json.decode<InitSpec>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+}
+
+pub fn decode_mission_state(raw: str) -> MissionState fails { Error } {
+    let state = try { std.json.decode<MissionState>(raw)? } catch {
+        bad => fail .Json { detail: bad.format_in(std.bytes.of_str(raw).view_of()) },
+    }
+    if state.schema_version != STATE_SCHEMA_VERSION {
+        fail .Json {
+            detail: "unsupported state schema_version ${state.schema_version} (expected ${STATE_SCHEMA_VERSION})",
+        }
+    }
+    state
+}
+
+pub fn encode_mission_state(state: MissionState) -> str {
+    std.json.encode_pretty(state)
+}

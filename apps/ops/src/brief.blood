@@ -1,0 +1,250 @@
+namespace ops
+
+pub const REVIEWER_CONTRACT: str = """
+# Read-Only Adversarial Review Contract
+
+You are performing a **strictly read-only** adversarial code review.
+- **Do NOT edit, create, or delete any files** in the working tree (a Blake3 tree-hash check will verify this).
+- Attack the diff against the task's acceptance criteria, edge cases, error paths, and invariants.
+- Classify every finding with one of these four markers:
+  - `🚨 Blocker` — criteria violation, bug, security issue, or broken invariant that must be fixed.
+  - `⚠️ Concern` — regression risk, missing error path, or weak test that should be addressed or justified.
+  - `💡 Suggestion` — non-blocking improvement or cleanup.
+  - `❓ Question` — ambiguity requiring clarification from the approved plan.
+- End your review with exactly one verdict line:
+  `Merge verdict: BLOCK` | `Merge verdict: OK` | `Merge verdict: OK with notes`
+"""
+
+priv fn push_file_list(mut out: str, heading: str, files: [str]) {
+    out.push("### ${heading}\n")
+    if files.is_empty() {
+        out.push("- (none)\n")
+    } else {
+        for f in files {
+            out.push("- `${f}`\n")
+        }
+    }
+    out.push("\n")
+}
+
+priv fn push_gate_runs(mut out: str, heading: str, runs: [GateRun]) {
+    out.push("### ${heading}\n")
+    if runs.is_empty() {
+        out.push("- (not run)\n")
+    } else {
+        for r in runs {
+            let st = gate_status_label(r.status)
+            let code = match r.exit_code {
+                .Some(c) => "exit ${c}",
+                .None => if r.status is .TimedOut { "timed_out" } else { "signal" },
+            }
+            out.push("- **${r.gate}**: `${st}` (${code}, ${r.elapsed_ms}ms) — `${r.log}`\n")
+        }
+    }
+    out.push("\n")
+}
+
+priv fn push_review_lessons(mut out: str, lessons: [Lesson]) {
+    if lessons.is_empty() {
+        return
+    }
+    out.push("### Known Repo Gotchas & Review Patterns\n")
+    for l in lessons {
+        let kind = lesson_kind_label(l.kind)
+        out.push("- [${kind}] ${l.summary}")
+        if l.detail is .Some(d) {
+            if !d.trim().is_empty() {
+                out.push(" — ${d.trim()}")
+            }
+        }
+        out.push("\n")
+    }
+    out.push("\n")
+}
+
+pub fn render_task_brief(
+    state: MissionState,
+    task: TaskState,
+    changed_files: [str],
+    untracked_files: [str],
+    review_lessons: [Lesson],
+    include_reviewer_contract: bool,
+) -> str {
+    let out = ""
+    if include_reviewer_contract {
+        out.push(REVIEWER_CONTRACT)
+        out.push("\n---\n\n")
+    }
+    out.push("## Task #${task.id}: ${task.title}\n\n")
+    out.push("- **Mission:** `${state.id}` — ${state.objective}\n")
+    out.push("- **Worktree:** `${state.worktree}` (branch `${state.branch}`, base `${state.base_commit}`)\n")
+    out.push("- **Risk:** `${risk_label(task.risk)}` | **Reworks used:** ${task.reworks_used}/${task.max_reworks}\n\n")
+
+    out.push("### Acceptance Criteria (Verbatim)\n")
+    for c in task.criteria {
+        out.push("- ${c}\n")
+    }
+    out.push("\n")
+
+    if !task.files.is_empty() {
+        push_file_list(mut out, "Planned Files", task.files.view_of())
+    }
+    push_file_list(mut out, "Actual Changed Files (git)", changed_files)
+    push_file_list(mut out, "Untracked Files (git)", untracked_files)
+    push_gate_runs(mut out, "Latest Task Gate Results", task.last_gate_run.view_of())
+
+    if !task.findings.is_empty() {
+        out.push("### Prior Findings on This Task\n")
+        for f in task.findings {
+            out.push("- ${f}\n")
+        }
+        out.push("\n")
+    }
+
+    push_review_lessons(mut out, review_lessons)
+    out
+}
+
+pub fn render_final_brief(
+    state: MissionState,
+    changed_files: [str],
+    untracked_files: [str],
+    review_lessons: [Lesson],
+    include_reviewer_contract: bool,
+) -> str {
+    let out = ""
+    if include_reviewer_contract {
+        out.push(REVIEWER_CONTRACT)
+        out.push("\n---\n\n")
+    }
+    out.push("## Final Mission Review: ${state.id}\n\n")
+    out.push("- **Objective:** ${state.objective}\n")
+    out.push("- **Worktree:** `${state.worktree}` (branch `${state.branch}`, base `${state.base_commit}`)\n")
+    out.push("- **Final review reworks used:** ${state.final_review.reworks_used}/${state.final_review.max_reworks}\n\n")
+
+    out.push("### Tasks & Verdicts\n")
+    for t in state.tasks {
+        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (risk: `${risk_label(t.risk)}`, reworks: ${t.reworks_used}/${t.max_reworks})\n")
+        for c in t.criteria {
+            out.push("  - Criterion: ${c}\n")
+        }
+        for n in t.notes {
+            out.push("  - Note: ${n}\n")
+        }
+    }
+    out.push("\n")
+
+    push_file_list(mut out, "Actual Changed Files (git)", changed_files)
+    push_file_list(mut out, "Untracked Files (git)", untracked_files)
+    push_gate_runs(mut out, "Baseline Gate Results", state.baseline.view_of())
+    push_gate_runs(mut out, "Final Gate Results", state.final_review.last_gate_run.view_of())
+
+    let all_settled: Vec<str> = []
+    for t in state.tasks {
+        for f in t.findings {
+            all_settled.push("Task #${t.id}: ${f}")
+        }
+    }
+    for f in state.final_review.settled_findings {
+        all_settled.push("Final: ${f}")
+    }
+    if !all_settled.is_empty() {
+        out.push("### Settled Findings\n")
+        for f in all_settled {
+            out.push("- ${f}\n")
+        }
+        out.push("\n")
+    }
+
+    push_review_lessons(mut out, review_lessons)
+    out
+}
+
+pub fn worktree_basename(worktree: str) -> str {
+    let norm = normalize_dir_path(worktree)
+    let parts = norm.split("/")
+    if parts.is_empty() {
+        return norm
+    }
+    parts[parts.len() - 1u64].clone()
+}
+
+pub fn render_debrief_md(
+    state: MissionState,
+    mission_dir: str,
+    intent_to_add_files: [str],
+    summary_extra: Option<str>,
+) -> str {
+    let out = "# Mission Debrief: ${state.id}\n\n"
+    out.push("- **Status:** `${mission_status_label(state.status)}`\n")
+    out.push("- **Objective:** ${state.objective}\n")
+    out.push("- **Repository:** `${state.repo}`\n")
+    out.push("- **Worktree:** `${state.worktree}` (managed: `${state.worktree_managed}`)\n")
+    out.push("- **Branch:** `${state.branch}` (base `${state.base_commit}`)\n")
+    out.push("- **Mission Dir:** `${mission_dir}`\n")
+    if state.worktree_managed {
+        out.push("- **Jump to worktree:** `sap sw ${worktree_basename(state.worktree)}`\n")
+    }
+    out.push("\n")
+
+    if summary_extra is .Some(extra) {
+        let trimmed = extra.trim()
+        if !trimmed.is_empty() {
+            out.push("## Summary\n\n${trimmed}\n\n")
+        }
+    }
+
+    out.push("## Task Verdicts\n\n")
+    let parked: Vec<TaskState> = []
+    let candidate_lessons: Vec<str> = []
+    for t in state.tasks {
+        out.push("- **#${t.id} ${t.title}** — `${task_status_label(t.status)}` (reworks: ${t.reworks_used}/${t.max_reworks})\n")
+        for n in t.notes {
+            out.push("  - Note: ${n}\n")
+        }
+        if t.status is .Parked {
+            parked.push(t.clone())
+        }
+        if t.reworks_used > 0u64 {
+            for f in t.findings {
+                candidate_lessons.push("Task #${t.id}: ${f}")
+            }
+        }
+    }
+    out.push("\n")
+
+    if !parked.is_empty() {
+        out.push("## Parked Tasks\n\n")
+        for t in parked {
+            let note = if t.notes.is_empty() { "no note recorded" } else { std.text.join(t.notes, "; ") }
+            out.push("- **#${t.id} ${t.title}**: ${note}\n")
+        }
+        out.push("\n")
+    }
+
+    let base_failures: Vec<GateRun> = []
+    for r in state.baseline {
+        if r.status is .PreExistingFailure || r.status is .NewFailure {
+            base_failures.push(r.clone())
+        }
+    }
+    if !base_failures.is_empty() {
+        push_gate_runs(mut out, "Pre-existing Baseline Failures", base_failures.view_of())
+    }
+
+    push_gate_runs(mut out, "Final Gate Results", state.final_review.last_gate_run.view_of())
+
+    if !intent_to_add_files.is_empty() {
+        push_file_list(mut out, "Intent-to-Add Files (`git add -N`)", intent_to_add_files)
+    }
+
+    if !candidate_lessons.is_empty() {
+        out.push("## Candidate Lessons (from Rework)\n\n")
+        for c in candidate_lessons {
+            out.push("- ${c}\n")
+        }
+        out.push("\n")
+    }
+
+    out
+}

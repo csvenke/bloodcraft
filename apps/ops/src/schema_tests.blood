@@ -1,0 +1,221 @@
+namespace ops
+
+priv fn sample_init_spec_json() -> str {
+    """
+    {
+      "slug": "add-retry",
+      "objective": "Add bounded retry backoff",
+      "plan_md": "# Plan\\nImplement retry.",
+      "tasks": [
+        {
+          "id": 1,
+          "title": "Add backoff helper",
+          "criteria": ["Caps at max_ms", "Handles zero retries"],
+          "files": ["src/retry.blood"],
+          "risk": "medium"
+        }
+      ],
+      "gates": [
+        {
+          "name": "test",
+          "command": "nix run .#test",
+          "timeout_sec": 180
+        }
+      ]
+    }
+    """
+}
+
+test "decode_init_spec parses valid manifest and rejects unknown fields or malformed json" {
+    let spec = decode_init_spec(sample_init_spec_json())?
+    assert spec.slug == "add-retry"
+    assert spec.tasks.len() == 1
+    assert spec.tasks[0].risk == .Medium
+    assert spec.gates.len() == 1
+    assert spec.gates[0].timeout_sec == 180u64
+
+    let unknown_field = """
+        {
+          "slug": "ok",
+          "objective": "obj",
+          "plan_md": "plan",
+          "tasks": [{"id": 1, "title": "t", "criteria": ["c"]}],
+          "extra": 123
+        }
+        """
+    assert (try decode_init_spec(unknown_field)).is_err()
+    assert (try decode_init_spec("{not json")).is_err()
+}
+
+test "verify: MissionState JSON encode/decode round-trips across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "running")
+    rt.expect(.Sometimes, "completed")
+    rt.expect(.Sometimes, "stopped")
+    rt.expect(.Sometimes, "canceled")
+    rt.expect(.Sometimes, "with_snapshot")
+    rt.expect(.Sometimes, "high_risk")
+
+    let proof = verify.simulate_with(
+        "mission_state_json_roundtrip",
+        verify.CampaignOptions { seed: 42u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let status = match tape.pick(4) {
+            0 => {
+                let _ = rt.sometimes("running", true)
+                MissionStatus.Running
+            },
+            1 => {
+                let _ = rt.sometimes("completed", true)
+                MissionStatus.Completed
+            },
+            2 => {
+                let _ = rt.sometimes("stopped", true)
+                MissionStatus.Stopped
+            },
+            _ => {
+                let _ = rt.sometimes("canceled", true)
+                MissionStatus.Canceled
+            },
+        }
+
+        let task_count = tape.pick(4) + 1
+        let tasks: Vec<TaskState> = []
+        for i in 0..task_count {
+            let risk = match tape.pick(3) {
+                0 => Risk.Low,
+                1 => Risk.Medium,
+                _ => {
+                    let _ = rt.sometimes("high_risk", true)
+                    Risk.High
+                },
+            }
+            let tstatus = match tape.pick(3) {
+                0 => TaskStatus.Pending,
+                1 => TaskStatus.Verified,
+                _ => TaskStatus.Parked,
+            }
+            let gstatus = match tape.pick(4) {
+                0 => GateStatus.Passed,
+                1 => GateStatus.PreExistingFailure,
+                2 => GateStatus.NewFailure,
+                _ => GateStatus.TimedOut,
+            }
+            let runs: Vec<GateRun> = if tape.pick(2) == 1 {
+                [
+                    GateRun {
+                        gate: "test",
+                        command: "blood test",
+                        status: gstatus,
+                        exit_code: if gstatus is .TimedOut { .None } else { .Some(0u8) },
+                        signal: if gstatus is .TimedOut { .Some(9u8) } else { .None },
+                        elapsed_ms: tape.pick(5000),
+                        log: "logs/t.log",
+                        ran_at: "2026-12-31T12:00:00Z",
+                    },
+                ]
+            } else {
+                []
+            }
+            tasks.push(TaskState {
+                id: i + 1u64,
+                title: "Task ${i + 1}",
+                criteria: ["Criterion A"],
+                files: ["src/f${i}.blood"],
+                risk,
+                status: tstatus,
+                reworks_used: tape.pick(2),
+                max_reworks: 1u64,
+                notes: if tape.pick(2) == 1 { ["note"] } else { [] },
+                findings: if tape.pick(2) == 1 { ["finding"] } else { [] },
+                last_gate_run: runs,
+            })
+        }
+
+        let snap: Option<AbortSnapshot> = if status is .Canceled {
+            let _ = rt.sometimes("with_snapshot", true)
+            .Some(AbortSnapshot {
+                git_status: ["M src/a.blood"],
+                task_statuses: ["#1: pending"],
+                last_gate_summary: ["test: passed"],
+            })
+        } else {
+            .None
+        }
+
+        let snapshots: Map<str, str> = Map.new()
+        if tape.pick(2) == 1 {
+            snapshots.insert("task-1-review", "deadbeef")
+        }
+
+        let state = MissionState {
+            schema_version: STATE_SCHEMA_VERSION,
+            id: "2026-12-31-slug",
+            slug: "slug",
+            objective: "Test objective",
+            repo: "/repos/app",
+            worktree: "/repos/app/ops",
+            worktree_managed: tape.pick(2) == 1,
+            branch: "feature/slug",
+            base_commit: "0123456789abcdef",
+            session_id: if tape.pick(2) == 1 { .Some("ses_123") } else { .None },
+            status,
+            created_at: "2026-12-31T12:00:00Z",
+            updated_at: "2026-12-31T12:01:00Z",
+            closed_at: if status is .Running { .None } else { .Some("2026-12-31T12:02:00Z") },
+            abort_reason: if status is .Canceled { .Some("user canceled") } else { .None },
+            abort_snapshot: snap,
+            gates: [GateSpec { name: "test", command: "blood test", timeout_sec: 60u64 }],
+            baseline: if tape.pick(2) == 1 {
+                [
+                    GateRun {
+                        gate: "test",
+                        command: "blood test",
+                        status: .Passed,
+                        exit_code: .Some(0u8),
+                        signal: .None,
+                        elapsed_ms: 42u64,
+                        log: "logs/baseline-test.log",
+                        ran_at: "2026-12-31T12:00:00Z",
+                    },
+                ]
+            } else {
+                []
+            },
+            tasks,
+            final_review: FinalReviewState {
+                reworks_used: tape.pick(2),
+                max_reworks: DEFAULT_MAX_REWORKS,
+                last_gate_run: if tape.pick(2) == 1 {
+                    [
+                        GateRun {
+                            gate: "test",
+                            command: "blood test",
+                            status: .PreExistingFailure,
+                            exit_code: .Some(1u8),
+                            signal: .None,
+                            elapsed_ms: 100u64,
+                            log: "logs/final-test.log",
+                            ran_at: "2026-12-31T12:01:30Z",
+                        },
+                    ]
+                } else {
+                    []
+                },
+                settled_findings: if tape.pick(2) == 1 { ["settled 1"] } else { [] },
+            },
+            tree_snapshots: snapshots,
+        }
+
+        let encoded = encode_mission_state(state)
+        let decoded = try { decode_mission_state(encoded)? } catch {
+            err => return verify.Check.fail("json", .Custom("decode"), format_error(err)),
+        }
+        if decoded != state {
+            return verify.Check.fail("json", .Custom("mismatch"), "round-trip mismatch")
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}

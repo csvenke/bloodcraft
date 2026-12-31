@@ -1,0 +1,64 @@
+namespace ops
+
+/// Computes a deterministic Blake3 digest of the working tree state:
+/// HEAD commit + `git status --porcelain=v1` + sorted contents of all changed and untracked files.
+/// Used before and after read-only reviews to verify the reviewer did not mutate any files.
+pub fn compute_tree_hash(worktree: str) -> str needs { Git, std.sys.Fs } fails { Error } {
+    let head = Git.head_commit(worktree)?
+    let status = Git.status_porcelain(worktree)?
+    let changed = Git.changed_files(worktree)?
+    let untracked = Git.untracked_files(worktree)?
+
+    let all_files: Set<str> = Set.new()
+    for f in changed {
+        let _ = all_files.insert(f.clone())
+    }
+    for f in untracked {
+        let _ = all_files.insert(f.clone())
+    }
+    let sorted_files: Vec<str> = []
+    for f in all_files.items_view() {
+        sorted_files.push(f.clone())
+    }
+    sorted_files.sort()
+
+    let hasher = std.hash.Blake3.new()
+    hasher.update(std.bytes.of_str("HEAD:").view_of())
+    hasher.update(std.bytes.of_str(head).view_of())
+    hasher.update(b"\nSTATUS:\n")
+    for line in status {
+        hasher.update(std.bytes.of_str(line).view_of())
+        hasher.update(b"\n")
+    }
+    hasher.update(b"FILES:\n")
+    for rel in sorted_files {
+        hasher.update(std.bytes.of_str(rel).view_of())
+        hasher.update(b"\x00")
+        let full = std.path.join(worktree, rel)
+        let st_res: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.lstat(full)
+        match st_res {
+            .Ok(st) => {
+                if st.kind is .File {
+                    let bytes = try { std.sys.Fs.read(full)? } catch {
+                        e => fail .Io { detail: "failed to hash ${full}: ${e}" },
+                    }
+                    let meta = "F:${st.mode}:${bytes.len()}:"
+                    hasher.update(std.bytes.of_str(meta).view_of())
+                    hasher.update(bytes.view_of())
+                } else if st.kind is .Symlink {
+                    hasher.update(b"L:")
+                } else if st.kind is .Dir {
+                    hasher.update(b"D:")
+                } else {
+                    hasher.update(b"O:")
+                }
+            },
+            .Err(std.sys.IoError { kind: .NotFound, .. }) => hasher.update(b"DELETED"),
+            .Err(e) => fail .Io { detail: "failed to stat ${full}: ${e}" },
+        }
+        hasher.update(b"\x00")
+    }
+
+    let digest = hasher.finish()
+    std.enc.hex_str(digest)
+}

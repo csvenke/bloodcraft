@@ -1,0 +1,15 @@
+/// `ops`: deterministic, harness-agnostic autonomous coding mission CLI, written in Blood.
+Package {
+    name: "ops"
+    version: "0.1.0" // x-release-please-version
+    src: "src"
+    entry: "ops.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "git" }
+        Dep { name: "picker", caps: [.Env], allow_ffi: true }
+        Dep { name: "process" }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}
