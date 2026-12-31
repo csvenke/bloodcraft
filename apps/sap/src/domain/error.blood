@@ -1,0 +1,18 @@
+namespace sap
+
+@derive(Eq, Show)
+pub enum Error {
+    Io { detail: str },
+    CommandFailed { command: str, detail: str },
+    NotInRepo,
+    NotWorktreeRoot { path: str },
+    InvalidArgument { detail: str },
+    WorktreeNotFound { query: str },
+    NoWorktrees,
+    Cancelled,
+    DirtyWorktree { path: str },
+    LockedWorktree { path: str },
+    CurrentWorktree { path: str },
+    DirectoryNotEmpty { path: str },
+    UnsupportedShell { shell: str },
+}

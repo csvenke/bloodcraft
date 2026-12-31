@@ -1,0 +1,6 @@
+namespace sap
+
+pub service GitHub {
+    fn list_prs(dir: str) -> Vec<PullRequest> fails { Error }
+    fn view_pr(dir: str, number: u64) -> PullRequest fails { Error }
+}

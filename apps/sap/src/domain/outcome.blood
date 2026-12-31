@@ -1,0 +1,41 @@
+namespace sap
+
+@derive(Copy, Eq, Show)
+pub enum CommandVerbosity {
+    Interactive,
+    Quiet,
+}
+
+@derive(Eq, Show)
+pub enum Note {
+    InitializedRepo { repo_base: str, branch: str },
+    ClonedRepo { repo_base: str, branch: str },
+    MovedChanges { from: str },
+    StashDropFailed { err: Error },
+    SwitchedToNewBranch { name: str },
+    NoAvailableBranches,
+    RemovedWorktree { path: str },
+    DeletedBranch { name: str },
+    BranchDeleteFailed { name: str, err: Error },
+    NoPrunableWorktrees,
+    WouldPruneWorktree { path: str },
+    WouldDeleteBranch { name: str },
+    PrunedWorktrees { count: u64 },
+    FastForwardedMain { branch: str },
+    RebasedOnto { branch: str },
+    SwitchedToExistingPrWorktree { number: u64, branch: str },
+    FixedRemoteFetch,
+    CreatedHookSample,
+    UpdatedNixFlake,
+    MigrationComplete,
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    PathReady { path: str, notes: Vec<Note> },
+    WorktreesListed { worktrees: Vec<Worktree>, current_dir: str },
+    BranchesListed(BranchList),
+    RootResolved(str),
+    ShellInitScript(str),
+    NotesOnly(Vec<Note>),
+}

@@ -1,0 +1,226 @@
+namespace sap
+
+test "build_clone_args and worktree/branch/stash/sync arg builders use safe -- separators" {
+    assert build_clone_args("https://github.com/org/repo.git") == [
+        "clone", "--bare", "--config",
+        "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
+        "--", "https://github.com/org/repo.git", ".git",
+    ]
+    assert build_worktree_add_args("/r/feat", "feature/feat", false, .None) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat"]
+    assert build_worktree_add_args("/r/feat", "feature/feat", false, .Some("origin/main")) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat", "origin/main"]
+    assert build_worktree_add_args("/r/feat", "fix/bug", true, .None) == ["worktree", "add", "--", "/r/feat", "fix/bug"]
+    assert build_worktree_add_detached_args("/r/swift-zephyr", .Some("origin/main")) == ["worktree", "add", "--detach", "--", "/r/swift-zephyr", "origin/main"]
+    assert build_worktree_add_detached_args("/r/swift-zephyr", .None) == ["worktree", "add", "--detach", "--", "/r/swift-zephyr"]
+    assert build_worktree_add_track_args("/r/feature-pr", "feature/pr", "origin/feature/pr") == ["worktree", "add", "--track", "-b", "feature/pr", "--", "/r/feature-pr", "origin/feature/pr"]
+    assert build_orphan_locked_args("/r/release-v1", "release/v1") == ["worktree", "add", "--orphan", "-b", "release/v1", "--lock", "--", "/r/release-v1"]
+    assert build_worktree_locked_args("/r/release-v1", "release/v1") == ["worktree", "add", "--lock", "--", "/r/release-v1", "release/v1"]
+    assert build_switch_new_branch_args("feature/named") == ["switch", "-c", "feature/named"]
+    assert build_stash_push_args("sap: move to feat") == ["stash", "push", "--include-untracked", "-m", "sap: move to feat"]
+    assert build_stash_apply_args("stash@{0}") == ["stash", "apply", "--index", "stash@{0}"]
+    assert build_stash_drop_args("stash@{0}") == ["stash", "drop", "stash@{0}"]
+    assert build_worktree_remove_args("/r/old", false) == ["worktree", "remove", "--", "/r/old"]
+    assert build_worktree_remove_args("/r/old", true) == ["worktree", "remove", "--force", "--force", "--", "/r/old"]
+    assert build_delete_branch_args("feature/old", false) == ["branch", "-d", "--", "feature/old"]
+    assert build_delete_branch_args("feature/old", true) == ["branch", "-D", "--", "feature/old"]
+    assert build_set_upstream_args("release/v1") == ["branch", "--set-upstream-to=origin/release/v1", "--", "release/v1"]
+    assert build_ff_only_args("origin/main") == ["merge", "--ff-only", "--", "origin/main"]
+    assert build_rebase_args("origin/main") == ["rebase", "--", "origin/main"]
+}
+
+test "parse_porcelain handles bare, branch, locked, prunable, detached, and spaces in paths" {
+    let raw = """
+        worktree /repos/app.git/.git
+        bare
+
+        worktree /repos/app.git/main
+        HEAD 1111111222222233333334444444555555566666
+        branch refs/heads/main
+        locked
+
+        worktree /repos/app.git/feat-x
+        HEAD aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee
+        branch refs/heads/feature/feat-x
+        prunable gitdir file points to non-existent location
+
+        worktree /repos/app.git/hotfix
+        HEAD 9999999888888877777776666666555555544444
+        detached
+        locked keep around
+        """
+
+    let parsed = parse_porcelain(raw)
+    assert parsed.len() == 4
+    assert parsed[0].bare
+    assert parsed[1].branch == .Some("main") && parsed[1].locked
+    assert parsed[2].prunable && parsed[2].prunable_reason == .Some("gitdir file points to non-existent location")
+    assert parsed[3].detached && parsed[3].lock_reason == .Some("keep around")
+
+    let spaced = parse_porcelain("worktree /tmp/my repos/app.git/my feature\nHEAD 1234567\nbranch refs/heads/feature/my-feature\n")
+    assert spaced.len() == 1
+    assert spaced[0].path == "/tmp/my repos/app.git/my feature"
+    assert worktree_name(spaced[0]) == "my feature"
+}
+
+test "parse_remote_branch_lines strips origin and ignores HEAD" {
+    let raw = "origin\norigin/HEAD\norigin/main\norigin/feature/pr-1\norigin/HEAD -> origin/main\norigin/main\n"
+    assert parse_remote_branch_lines(raw) == ["main", "feature/pr-1"]
+}
+
+test "Git.Live.main_branch prefers origin/HEAD and falls back to origin/main then origin/master" {
+    provide { MainBranchProc("origin/develop", ""), Git.Live } {
+        assert Git.main_branch("/repo")? == "develop"
+    }
+    provide { MainBranchProc("", "refs/remotes/origin/main"), Git.Live } {
+        assert Git.main_branch("/repo")? == "main"
+    }
+    provide { MainBranchProc("", "refs/remotes/origin/master"), Git.Live } {
+        assert Git.main_branch("/repo")? == "master"
+    }
+    provide { MainBranchProc("", ""), Git.Live } {
+        let res: Result<str, Error> = try Git.main_branch("/repo")
+        assert res is .Err(.CommandFailed { .. })
+        if res is .Err(err) {
+            assert format_error(err).contains("git remote set-head origin --auto")
+        }
+    }
+}
+
+test "Git.Live branch listing uses unambiguous lstrip format and ref_exists uses show-ref --verify" {
+    provide { BranchProc, Git.Live } {
+        assert Git.list_local_branches("/repo")? == ["main", "v1", "feature/pr"]
+        assert Git.list_remote_branches("/repo")? == ["main", "v1", "feature/remote"]
+        assert Git.ref_exists("/repo", "refs/heads/main")
+        assert !Git.ref_exists("/repo", "refs/heads/main~1")
+    }
+}
+
+test "verify: parse_porcelain round-trips generated worktree blocks across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "bare")
+    rt.expect(.Sometimes, "detached")
+    rt.expect(.Sometimes, "named_branch")
+    rt.expect(.Sometimes, "locked")
+    rt.expect(.Sometimes, "prunable")
+
+    let proof = verify.simulate_with(
+        "parse_porcelain",
+        verify.CampaignOptions { seed: 53u64, trials: 200u64 },
+        mut rt,
+    ) { mut tape, mut rt =>
+        let count = tape.pick(9)
+        let raw = ""
+        let expected: Vec<Worktree> = []
+
+        for _ in 0..count {
+            let name = gen_token(mut tape)
+            let path = "/repos/test/${name}"
+            let head = "abcdef1234567890"
+            let is_bare = tape.pick(2) == 1
+            let is_locked = tape.pick(2) == 1
+            let is_prunable = !is_bare && tape.pick(2) == 1
+            let branch: Option<str> = .None
+            let detached = false
+
+            raw.push("worktree ${path}\n")
+            if is_bare {
+                raw.push("bare\n")
+                let _ = rt.sometimes("bare", true)
+            } else {
+                raw.push("HEAD ${head}\n")
+                if tape.pick(2) == 1 {
+                    let b = "feature/${name}"
+                    raw.push("branch refs/heads/${b}\n")
+                    branch = .Some(b)
+                    let _ = rt.sometimes("named_branch", true)
+                } else {
+                    raw.push("detached\n")
+                    detached = true
+                    let _ = rt.sometimes("detached", true)
+                }
+            }
+            if is_locked {
+                raw.push("locked\n")
+                let _ = rt.sometimes("locked", true)
+            }
+            if is_prunable {
+                raw.push("prunable missing\n")
+                let _ = rt.sometimes("prunable", true)
+            }
+            raw.push("\n")
+
+            expected.push(Worktree {
+                path,
+                head: if is_bare { "" } else { head },
+                branch,
+                bare: is_bare,
+                detached,
+                locked: is_locked,
+                lock_reason: .None,
+                prunable: is_prunable,
+                prunable_reason: if is_prunable { .Some("missing") } else { .None },
+            })
+        }
+
+        let parsed = parse_porcelain(raw)
+        if parsed != expected {
+            return verify.Check.fail("porcelain", .Custom("mismatch"), "got ${parsed.len()} want ${expected.len()}")
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}
+
+priv fn gen_token(mut tape: std.Tape) -> str {
+    let alpha = ["a", "b", "c", "1", "2", "-", "_"]
+    let len = 1 + tape.pick(10)
+    let out = ""
+    for _ in 0..len {
+        out.push(alpha[tape.pick(alpha.len())])
+    }
+    out
+}
+
+priv layer MainBranchProc(origin_head: str, valid_ref: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args.contains("refs/remotes/origin/HEAD") {
+            if !origin_head.is_empty() {
+                return std.sys.Output { status: .Code { code: 0 }, stdout: "${origin_head}\n", stderr: "" }
+            }
+            return std.sys.Output { status: .Code { code: 128 }, stdout: "", stderr: "not a valid ref" }
+        }
+        if !valid_ref.is_empty() && cmd.args.contains(valid_ref) {
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "deadbeef\n", stderr: "" }
+        }
+        std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/sap" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+priv layer BranchProc: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args.contains("for-each-ref") && cmd.args.contains("refs/heads/") {
+            assert cmd.args.contains("--format=%(refname:lstrip=2)")
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "main\nv1\nfeature/pr\n", stderr: "" }
+        }
+        if cmd.args.contains("for-each-ref") && cmd.args.contains("refs/remotes/origin/") {
+            assert cmd.args.contains("--format=%(refname:lstrip=3)")
+            return std.sys.Output { status: .Code { code: 0 }, stdout: "HEAD\nmain\nv1\nfeature/remote\n", stderr: "" }
+        }
+        if cmd.args.contains("show-ref") && cmd.args.contains("--verify") {
+            if cmd.args.contains("refs/heads/main") {
+                return std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+            }
+            return std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" }
+        }
+        std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "unexpected command" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/bin/sap" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}

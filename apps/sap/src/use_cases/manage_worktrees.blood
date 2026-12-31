@@ -1,0 +1,187 @@
+namespace sap
+
+@derive(Copy, Eq)
+pub struct RemoveOptions {
+    pub force: bool = false,
+    pub delete_branch: bool = false,
+}
+
+@derive(Copy, Eq)
+pub struct PruneOptions {
+    pub dry_run: bool = false,
+    pub keep_branches: bool = false,
+    pub force: bool = false,
+}
+
+/// Switches to a matching or picked worktree.
+pub fn switch_worktree(
+    cwd: str,
+    query: Option<str>,
+) -> Outcome needs { Workspace, Git, Picker } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let candidates = non_bare_worktrees(Git.list_worktrees(repo_base)?.view_of())
+    if candidates.is_empty() {
+        fail .NoWorktrees
+    }
+
+    let selected = select_worktree("Switch Worktree", candidates.view_of(), query, resolved_cwd)?
+    .PathReady { path: selected.path, notes: [] }
+}
+
+/// Lists worktrees in the current repository.
+pub fn list_worktrees(cwd: str) -> Outcome needs { Workspace, Git } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let worktrees = Git.list_worktrees(repo_base)?
+    .WorktreesListed { worktrees, current_dir: resolved_cwd }
+}
+
+/// Removes a matching or picked worktree and optionally deletes its branch.
+pub fn remove_worktree(
+    cwd: str,
+    query: Option<str>,
+    options: RemoveOptions,
+) -> Outcome needs { Workspace, Git, Picker } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let candidates = non_bare_worktrees(Git.list_worktrees(repo_base)?.view_of())
+    if candidates.is_empty() {
+        fail .NoWorktrees
+    }
+
+    let target = select_removal_target(candidates.view_of(), query, resolved_cwd, options.force)?
+    validate_removal_target(target, resolved_cwd, options.force)?
+
+    Git.worktree_remove(repo_base, target.path, options.force)?
+    let notes: Vec<Note> = [.RemovedWorktree { path: target.path.clone() }]
+
+    if options.delete_branch {
+        if target.branch is .Some(b) {
+            try_delete_branch(repo_base, b, true, mut notes)
+        }
+    }
+
+    .NotesOnly(notes)
+}
+
+/// Prunes stale unlocked worktrees and optionally deletes their branches.
+pub fn prune_worktrees(
+    cwd: str,
+    options: PruneOptions,
+) -> Outcome needs { Workspace, Git } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let all = Git.list_worktrees(repo_base)?
+    let prunable_wts = [wt.clone() for wt in all if wt.prunable && !wt.locked]
+
+    if prunable_wts.is_empty() {
+        return .NotesOnly([.NoPrunableWorktrees])
+    }
+
+    let branches = prunable_branches(prunable_wts.view_of())
+    let notes: Vec<Note> = []
+
+    if options.dry_run {
+        for wt in prunable_wts {
+            notes.push(.WouldPruneWorktree { path: wt.path.clone() })
+        }
+        if !options.keep_branches {
+            for b in branches {
+                notes.push(.WouldDeleteBranch { name: b.clone() })
+            }
+        }
+        return .NotesOnly(notes)
+    }
+
+    Git.worktree_prune(repo_base)?
+    notes.push(.PrunedWorktrees { count: prunable_wts.len() })
+
+    if !options.keep_branches {
+        for b in branches {
+            try_delete_branch(repo_base, b, options.force, mut notes)
+        }
+    }
+
+    .NotesOnly(notes)
+}
+
+/// Resolves the worktree repository root path (or leaf name when `name_only` is true).
+pub fn resolve_root(cwd: str, name_only: bool) -> Outcome needs { Workspace, Git } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    let out = if name_only {
+        std.path.file_name(repo_base) ?? repo_base
+    } else {
+        repo_base
+    }
+    .RootResolved(out)
+}
+
+priv fn select_worktree(
+    title: str,
+    candidates: [Worktree],
+    query: Option<str>,
+    resolved_cwd: str,
+) -> Worktree needs { Picker } fails { Error } {
+    match query {
+        .Some(q) => {
+            let .Some(wt) = match_worktree(candidates, q) else {
+                fail .WorktreeNotFound { query: q.clone() }
+            }
+            wt
+        },
+        .None => {
+            let .Some(wt) = Picker.pick(title, candidates, resolved_cwd)? else {
+                fail .Cancelled
+            }
+            wt
+        },
+    }
+}
+
+priv fn select_removal_target(
+    candidates: [Worktree],
+    query: Option<str>,
+    resolved_cwd: str,
+    force: bool,
+) -> Worktree needs { Picker } fails { Error } {
+    if query is .Some(_) {
+        return select_worktree("Remove Worktree", candidates, query, resolved_cwd)?
+    }
+
+    let pickable = if force {
+        [wt.clone() for wt in candidates if !is_within_path(resolved_cwd, wt.path)]
+    } else {
+        [wt.clone() for wt in candidates if !wt.locked && !is_within_path(resolved_cwd, wt.path)]
+    }
+    if pickable.is_empty() {
+        fail .NoWorktrees
+    }
+    let .Some(wt) = Picker.pick("Remove Worktree", pickable.view_of(), resolved_cwd)? else {
+        fail .Cancelled
+    }
+    wt
+}
+
+priv fn validate_removal_target(target: Worktree, resolved_cwd: str, force: bool) needs { Git } fails { Error } {
+    if is_within_path(resolved_cwd, target.path) {
+        fail .CurrentWorktree { path: target.path.clone() }
+    }
+    if target.locked && !force {
+        fail .LockedWorktree { path: target.path.clone() }
+    }
+    if !force && !target.prunable {
+        if !Git.is_clean(target.path)? {
+            fail .DirtyWorktree { path: target.path.clone() }
+        }
+    }
+}
+
+priv fn try_delete_branch(repo_base: str, branch: str, force: bool, mut notes: Vec<Note>) needs { Git } {
+    let del_res: Result<(), Error> = try Git.delete_branch(repo_base, branch, force)
+    match del_res {
+        .Ok(_) => notes.push(.DeletedBranch { name: branch.clone() }),
+        .Err(err) => notes.push(.BranchDeleteFailed { name: branch.clone(), err }),
+    }
+}

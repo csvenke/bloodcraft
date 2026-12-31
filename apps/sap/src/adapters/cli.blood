@@ -1,0 +1,363 @@
+namespace sap
+
+/// Driving CLI adapter: parses subcommands, dispatches to use cases, and renders outcomes to stdio/cd-file.
+pub fn run_cli(args: [str], cwd: str, version: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    std.sys.Fs,
+    Workspace,
+    Git,
+    GitHub,
+    Tools,
+    Picker,
+} {
+    let parsed = try { cli.parse_spec<Cli>(sap_spec(), args)? } catch {
+        usage => return cli.report(move usage),
+    }
+
+    if parsed is .Default { version: show_version } {
+        if show_version {
+            return write_stdout_line(version)
+        }
+        return write_short_help()
+    }
+
+    let format = render_format_for(parsed)
+    let outcome = try { dispatch(move parsed, cwd)? } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+            return 1u8
+        },
+    }
+
+    render_outcome(move outcome, format)
+}
+
+@derive(Copy, Eq)
+priv struct RenderFormat {
+    print_path: bool = false,
+    json: bool = false,
+}
+
+priv fn render_format_for(cmd: Cli) -> RenderFormat {
+    match cmd {
+        .Init { print_path, .. } => RenderFormat { print_path },
+        .Clone { print_path, .. } => RenderFormat { print_path },
+        .Add { print_path, .. } => RenderFormat { print_path },
+        .Switch { print_path, .. } => RenderFormat { print_path },
+        .Pr { print_path, .. } => RenderFormat { print_path },
+        .List { json } => RenderFormat { json },
+        .Branches { json, .. } => RenderFormat { json },
+        _ => RenderFormat {},
+    }
+}
+
+priv fn dispatch(move cmd: Cli, cwd: str) -> Outcome needs {
+    Workspace,
+    Git,
+    GitHub,
+    Tools,
+    Picker,
+} fails { Error } {
+    match move cmd {
+        .Default { .. } => .NotesOnly([]),
+        .Init { name, branch, no_nix, print_path } =>
+            init_repo(cwd, name, branch, InitRepoOptions {
+                no_nix,
+                verbosity: if print_path { .Quiet } else { .Interactive },
+            })?,
+        .Clone { url, dir, no_nix, print_path } =>
+            clone_repo(cwd, url, dir, InitRepoOptions {
+                no_nix,
+                verbosity: if print_path { .Quiet } else { .Interactive },
+            })?,
+        .Add { name, branch_type, branch, from, existing, detach, move_changes, fetch, no_hooks, print_path } =>
+            add_worktree(cwd, name, AddOptions {
+                branch_type,
+                branch,
+                from_ref: from,
+                existing,
+                detach,
+                move_changes,
+                fetch,
+                no_hooks,
+                verbosity: if print_path { .Quiet } else { .Interactive },
+            })?,
+        .Branch { name } => create_branch(cwd, name)?,
+        .Branches { json: _, fetch } => list_branches(cwd, fetch)?,
+        .Switch { name, print_path: _ } => switch_worktree(cwd, name)?,
+        .List { json: _ } => list_worktrees(cwd)?,
+        .Remove { name, force, delete_branch } =>
+            remove_worktree(cwd, name, RemoveOptions { force, delete_branch })?,
+        .Pr { number, no_hooks, print_path } =>
+            open_pr(cwd, number, PrOptions {
+                no_hooks,
+                verbosity: if print_path { .Quiet } else { .Interactive },
+            })?,
+        .Prune { dry_run, keep_branches, force } =>
+            prune_worktrees(cwd, PruneOptions { dry_run, keep_branches, force })?,
+        .Sync => sync_worktree(cwd)?,
+        .Migrate { no_nix } => migrate_repo(cwd, no_nix)?,
+        .Root { name_only } => resolve_root(cwd, name_only)?,
+        .ShellInit { shell, aliases } => generate_shell_init(shell, aliases)?,
+    }
+}
+
+priv fn render_outcome(move outcome: Outcome, format: RenderFormat) -> u8 needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Stdio,
+} {
+    match move outcome {
+        .PathReady { path, notes } => {
+            for note in notes {
+                std.sys.Stdio.eprintln(format_note(note))
+            }
+            let rc = write_cd_file(path)
+            if rc != 0u8 {
+                return rc
+            }
+            if format.print_path {
+                return write_stdout_line(path)
+            }
+            0u8
+        },
+        .WorktreesListed { worktrees, current_dir } => {
+            if format.json {
+                let encoded = std.json.encode(worktrees)
+                let pretty = try { std.json.format_pretty(encoded)? } catch {
+                    std.json.Bad { .. } => encoded,
+                }
+                return write_stdout_line(pretty)
+            }
+            if worktrees.is_empty() {
+                std.sys.Stdio.eprintln("Error: ${format_error(.NoWorktrees)}")
+                return 1u8
+            }
+            write_stdout_lines(format_worktree_table(worktrees.view_of(), current_dir).view_of())
+        },
+        .BranchesListed(available) => {
+            if format.json {
+                let encoded = std.json.encode(available)
+                let pretty = try { std.json.format_pretty(encoded)? } catch {
+                    std.json.Bad { .. } => encoded,
+                }
+                return write_stdout_line(pretty)
+            }
+            let lines = format_branch_list(available)
+            if lines.is_empty() {
+                std.sys.Stdio.eprintln(format_note(.NoAvailableBranches))
+                return 0u8
+            }
+            write_stdout_lines(lines.view_of())
+        },
+        .RootResolved(text) => write_stdout_line(text),
+        .ShellInitScript(script) => write_stdout_line(script),
+        .NotesOnly(notes) => {
+            for note in notes {
+                std.sys.Stdio.eprintln(format_note(note))
+            }
+            0u8
+        },
+    }
+}
+
+priv fn format_error(err: Error) -> str {
+    match err {
+        .Io { detail } => detail.clone(),
+        .CommandFailed { command, detail } => "${command}: ${detail}",
+        .NotInRepo => "not inside a git repository",
+        .NotWorktreeRoot { path } => "not a sap bare worktree repository: ${path}",
+        .InvalidArgument { detail } => detail.clone(),
+        .WorktreeNotFound { query } => "worktree not found: ${query}",
+        .NoWorktrees => "no worktrees found",
+        .Cancelled => "cancelled",
+        .DirtyWorktree { path } => "worktree has uncommitted changes: ${path}",
+        .LockedWorktree { path } => "worktree is locked (use --force to override): ${path}",
+        .CurrentWorktree { path } => "cannot remove the current worktree (switch away first): ${path}",
+        .DirectoryNotEmpty { path } => "target directory already exists and is not empty: ${path}",
+        .UnsupportedShell { shell } => "unsupported shell: ${shell} (supported: bash)",
+    }
+}
+
+priv fn write_cd_file(target: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(cd_file) = std.sys.Env.var("SAP_CD_FILE") else {
+        return 0u8
+    }
+    if cd_file.is_empty() {
+        return 0u8
+    }
+    try {
+        std.sys.write_text(cd_file, target)?
+        0u8
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${err}")
+            1u8
+        },
+    }
+}
+
+priv fn write_short_help() -> u8 needs { std.sys.Stdio } {
+    let help = cli.help(sap_spec(), cli.ROOT_CMD, .Short)
+    let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(help)
+    match move outcome {
+        .Ok(_) | .Err(_) => (),
+    }
+    1u8
+}
+
+priv fn write_stdout_lines(lines: [str]) -> u8 needs { std.sys.Stdio } {
+    for line in lines {
+        let rc = write_stdout_line(line)
+        if rc != 0u8 {
+            return rc
+        }
+    }
+    0u8
+}
+
+priv fn write_stdout_line(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${line}\n")?
+        0u8
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${err}")
+            1u8
+        },
+    }
+}
+
+@derive(cli.Command, Eq, Show)
+priv enum Cli {
+    @cli.Command(root: true)
+    Default {
+        @cli.Command(short: "v", help: "print version")
+        version: bool,
+    },
+    /// Initialize a new bare worktree repository
+    Init {
+        @cli.Command(positional: true, value_name: "NAME", help: "directory name for the repository")
+        name: str,
+        @cli.Command(short: "b", default: "master", value_name: "BRANCH", help: "initial default branch name")
+        branch: str,
+        @cli.Command(help: "skip creating the nix worktree")
+        no_nix: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Clone a repository as a bare worktree container
+    Clone {
+        @cli.Command(positional: true, value_name: "URL", help: "git repository URL to clone")
+        url: str,
+        @cli.Command(positional: true, value_name: "DIR", help: "optional target directory name")
+        dir: Option<str>,
+        @cli.Command(help: "skip creating the nix worktree")
+        no_nix: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Create a new worktree and run setup hooks
+    Add {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree directory name (or branch with --existing; optional with --detach)")
+        name: Option<str>,
+        @cli.Command(short: "t", long: "type", default: "feature", value_name: "TYPE", help: "branch prefix type")
+        branch_type: str,
+        @cli.Command(short: "b", value_name: "BRANCH", help: "explicit branch name (overrides --type)")
+        branch: Option<str>,
+        @cli.Command(value_name: "REF", help: "base ref or commit to branch from")
+        from: Option<str>,
+        @cli.Command(short: "e", help: "attach worktree to an existing local or remote branch")
+        existing: bool,
+        @cli.Command(short: "d", help: "create a detached HEAD worktree (random name if NAME is omitted)")
+        detach: bool,
+        @cli.Command(short: "m", long: "move", help: "move uncommitted changes from the current worktree into the new worktree")
+        move_changes: bool,
+        @cli.Command(help: "fetch origin before creating the worktree")
+        fetch: bool,
+        @cli.Command(help: "skip running after-worktree-add hook")
+        no_hooks: bool,
+        @cli.Command(short: "p", help: "print created worktree path to stdout")
+        print_path: bool,
+    },
+    /// Create and switch to a new branch in the current worktree
+    Branch {
+        @cli.Command(positional: true, value_name: "NAME", help: "new branch name")
+        name: str,
+    },
+    /// List available (unchecked-out) local and remote branches
+    Branches {
+        @cli.Command(help: "output branches as JSON")
+        json: bool,
+        @cli.Command(help: "fetch origin before listing branches")
+        fetch: bool,
+    },
+    /// Switch to another worktree (interactive picker if no name given)
+    @cli.Command(alias: "sw")
+    Switch {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree name or branch")
+        name: Option<str>,
+        @cli.Command(short: "p", help: "print selected worktree path to stdout")
+        print_path: bool,
+    },
+    /// List worktrees in the current repository
+    @cli.Command(alias: "ls")
+    List {
+        @cli.Command(help: "output worktrees as JSON")
+        json: bool,
+    },
+    /// Remove a worktree (interactive picker if no name given)
+    @cli.Command(alias: "rm")
+    Remove {
+        @cli.Command(positional: true, value_name: "NAME", help: "worktree name or branch")
+        name: Option<str>,
+        @cli.Command(short: "f", help: "force removal of dirty or locked worktree")
+        force: bool,
+        @cli.Command(short: "D", help: "also delete the worktree's branch")
+        delete_branch: bool,
+    },
+    /// Create or switch to a worktree for a GitHub pull request (requires gh)
+    Pr {
+        @cli.Command(positional: true, value_name: "NUMBER", help: "pull request number (interactive picker if omitted)")
+        number: Option<str>,
+        @cli.Command(help: "skip running after-worktree-add hook")
+        no_hooks: bool,
+        @cli.Command(short: "p", help: "print worktree path to stdout")
+        print_path: bool,
+    },
+    /// Prune stale worktrees and delete their branches
+    Prune {
+        @cli.Command(help: "show what would be pruned without making changes")
+        dry_run: bool,
+        @cli.Command(help: "prune worktrees without deleting branches")
+        keep_branches: bool,
+        @cli.Command(short: "f", help: "force-delete unmerged branches (-D instead of -d)")
+        force: bool,
+    },
+    /// Fetch origin, fast-forward main worktree, and rebase current branch
+    Sync,
+    /// Repair and upgrade an existing worktree repository layout
+    Migrate {
+        @cli.Command(help: "skip updating the nix flake")
+        no_nix: bool,
+    },
+    /// Print the worktree repository root path
+    Root {
+        @cli.Command(long: "name", help: "print only the repository base directory name")
+        name_only: bool,
+    },
+    /// Print shell integration script (eval "$(sap shell-init bash)")
+    ShellInit {
+        @cli.Command(positional: true, default: "bash", value_name: "SHELL", help: "target shell (bash)")
+        shell: str,
+        @cli.Command(help: "include gwi/gwc/gwa/gws/gwr/gwp/gwm/gsm aliases")
+        aliases: bool,
+    },
+}
+
+priv fn sap_spec() -> cli.Spec {
+    let spec = cli.root("sap", "Opinionated bare-repo git worktree manager")
+    cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["sap <command> [options]"])
+}

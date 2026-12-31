@@ -1,0 +1,41 @@
+namespace sap
+
+test "presentation helpers format worktree icons, picker details, tables, and branch lists" {
+    let wts = [
+        Worktree {
+            path: "/repos/app", head: "", branch: .None,
+            bare: true, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/main", head: "1234567890", branch: .Some("main"),
+            bare: false, detached: false, locked: true, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+        Worktree {
+            path: "/repos/app/feat", head: "abcdef1234", branch: .Some("feature/feat"),
+            bare: false, detached: false, locked: false, lock_reason: .None, prunable: false, prunable_reason: .None,
+        },
+    ]
+
+    assert worktree_icon(wts[1]) == ""
+    assert worktree_picker_detail(wts[1], "/repos/app/main/src") == "main · current · locked"
+
+    let lines = format_worktree_table(wts, "/repos/app/feat/subdir")
+    assert lines.len() == 3
+    assert lines[0].starts_with("  app")
+    assert lines[1].starts_with("  main")
+    assert lines[1].contains("[locked]")
+    assert lines[2].starts_with("* feat")
+
+    assert format_branch_list(BranchList { local: ["feature/draft"], remote: ["feature/review"] })
+        == ["feature/draft", "feature/review  (remote)"]
+
+    let pr = PullRequest {
+        number: 21u64,
+        title: "feat(clot): add port killer",
+        head_ref: "feature/clot",
+        author: "csvenke",
+        is_cross_repo: false,
+    }
+    assert pr_picker_label(pr) == "#21  feat(clot): add port killer"
+    assert pr_picker_detail(pr) == "feature/clot · @csvenke"
+}

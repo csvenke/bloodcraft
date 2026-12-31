@@ -1,0 +1,167 @@
+namespace sap
+
+priv const ICON_WORKTREE: str = ""
+priv const ICON_LOCKED: str = ""
+priv const ICON_PRUNABLE: str = ""
+priv const ICON_PR: str = ""
+
+/// Formats a structured domain note for stderr output.
+priv fn format_note(note: Note) -> str {
+    match note {
+        .InitializedRepo { repo_base, branch } => "Initialized ${repo_base} (${branch})",
+        .ClonedRepo { repo_base, branch } => "Cloned into ${repo_base} (${branch})",
+        .MovedChanges { from } => "Moved uncommitted changes from ${from}",
+        .StashDropFailed { err } => "Warning: changes were moved, but could not drop stash@{0}: ${format_error(err)}",
+        .SwitchedToNewBranch { name } => "Switched to new branch ${name}",
+        .NoAvailableBranches => "No available branches",
+        .RemovedWorktree { path } => "Removed ${path}",
+        .DeletedBranch { name } => "Deleted branch ${name}",
+        .BranchDeleteFailed { name, err } => "Warning: could not delete branch ${name}: ${format_error(err)}",
+        .NoPrunableWorktrees => "No prunable worktrees",
+        .WouldPruneWorktree { path } => "Would prune worktree: ${path}",
+        .WouldDeleteBranch { name } => "Would delete branch: ${name}",
+        .PrunedWorktrees { count } => "Pruned ${count} worktree(s)",
+        .FastForwardedMain { branch } => "Fast-forwarded ${branch} worktree to origin/${branch}",
+        .RebasedOnto { branch } => "Rebased onto origin/${branch}",
+        .SwitchedToExistingPrWorktree { number, branch } => "Switched to existing worktree for PR #${number} (${branch})",
+        .FixedRemoteFetch => "Fixed missing remote.origin.fetch config",
+        .CreatedHookSample => "Created .hooks/after-worktree-add.sh.sample",
+        .UpdatedNixFlake => "Nix flake updated",
+        .MigrationComplete => "Migration complete",
+    }
+}
+
+/// Formats worktrees as an aligned human-readable table.
+priv fn format_worktree_table(worktrees: [Worktree], current_dir: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let refs: Vec<str> = []
+    let flags_col: Vec<str> = []
+    let markers: Vec<str> = []
+
+    let max_name: u64 = 0
+    let max_ref: u64 = 0
+
+    for wt in worktrees {
+        let name = worktree_name(wt)
+        let ref_lbl = worktree_ref_label(wt)
+        let fl = worktree_flags(wt)
+        let fl_str = if fl.is_empty() { "" } else { "[${std.text.join(fl, ", ")}]" }
+        let is_cur = !wt.bare && is_within_path(current_dir, wt.path)
+        let marker = if is_cur { "*" } else { " " }
+
+        max_name = std.num.max(max_name, std.text.char_count(name))
+        max_ref = std.num.max(max_ref, std.text.char_count(ref_lbl))
+
+        names.push(move name)
+        refs.push(move ref_lbl)
+        flags_col.push(move fl_str)
+        markers.push(move marker)
+    }
+
+    let lines: Vec<str> = []
+    for i in 0..worktrees.len() {
+        let wt = worktrees[i]
+        let line = "${markers[i]} ${pad_right(names[i], max_name)}  ${pad_right(refs[i], max_ref)}  ${wt.path}"
+        if !flags_col[i].is_empty() {
+            line.push("  ")
+            line.push(flags_col[i])
+        }
+        lines.push(move line)
+    }
+    lines
+}
+
+/// Formats available local and remote branches for human-readable terminal output.
+priv fn format_branch_list(branches: BranchList) -> Vec<str> {
+    let lines: Vec<str> = []
+    for b in branches.local {
+        lines.push(b.clone())
+    }
+    for b in branches.remote {
+        lines.push("${b}  (remote)")
+    }
+    lines
+}
+
+priv fn short_head(head: str) -> str {
+    if head.len() <= 7 {
+        return head.clone()
+    }
+    let end = head.floor_char_boundary(7)
+    head[0..end].clone()
+}
+
+priv fn worktree_ref_label(wt: Worktree) -> str {
+    if wt.bare {
+        return "(bare)"
+    }
+    if wt.branch is .Some(b) {
+        return b.clone()
+    }
+    if wt.detached {
+        let sha = short_head(wt.head)
+        if sha.is_empty() {
+            return "(detached)"
+        }
+        return "detached@${sha}"
+    }
+    "(unknown)"
+}
+
+priv fn worktree_flags(wt: Worktree) -> Vec<str> {
+    let flags: Vec<str> = []
+    if wt.bare {
+        flags.push("bare")
+    }
+    if wt.locked {
+        flags.push("locked")
+    }
+    if wt.prunable {
+        flags.push("prunable")
+    }
+    flags
+}
+
+priv fn worktree_icon(wt: Worktree) -> str {
+    if wt.prunable {
+        return ICON_PRUNABLE
+    }
+    if wt.locked {
+        return ICON_LOCKED
+    }
+    ICON_WORKTREE
+}
+
+priv fn worktree_picker_detail(wt: Worktree, current_dir: str) -> str {
+    let parts: Vec<str> = [worktree_ref_label(wt)]
+    if !wt.bare && is_within_path(current_dir, wt.path) {
+        parts.push("current")
+    }
+    for flag in worktree_flags(wt) {
+        parts.push(flag.clone())
+    }
+    std.text.join(parts, " · ")
+}
+
+priv fn pr_picker_label(pr: PullRequest) -> str {
+    "#${pr.number}  ${pr.title}"
+}
+
+priv fn pr_picker_detail(pr: PullRequest) -> str {
+    if pr.author.is_empty() {
+        return pr.head_ref.clone()
+    }
+    "${pr.head_ref} · @${pr.author}"
+}
+
+priv fn pad_right(s: str, target_chars: u64) -> str {
+    let cur = std.text.char_count(s)
+    if cur >= target_chars {
+        return s.clone()
+    }
+    let out = s.clone()
+    for _ in 0..(target_chars - cur) {
+        out.push(" ")
+    }
+    out
+}

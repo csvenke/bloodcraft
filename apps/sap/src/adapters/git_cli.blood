@@ -1,0 +1,402 @@
+namespace sap
+
+priv const BRANCH_PREFIX: str = "refs/heads/"
+
+pub layer Git.Live: Git needs { std.sys.Process } {
+    fn common_dir(cwd: str) -> str fails { Error } {
+        try { git.common_dir(cwd)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
+    }
+
+    fn is_bare_repo(dir: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["rev-parse", "--is-bare-repository"]))
+        match res {
+            .Ok(out) => out == "true",
+            .Err(_) => false,
+        }
+    }
+
+    fn list_worktrees(dir: str) -> Vec<Worktree> fails { Error } {
+        let raw = run_capture_raw(git_in(dir, ["worktree", "list", "--porcelain"]))?
+        parse_porcelain(raw)
+    }
+
+    fn list_local_branches(dir: str) -> Vec<str> fails { Error } {
+        let raw = run_capture_raw(git_in(dir, [
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)",
+            "refs/heads/",
+        ]))?
+        parse_local_branch_lines(raw)
+    }
+
+    fn list_remote_branches(dir: str) -> Vec<str> fails { Error } {
+        let raw = run_capture_raw(git_in(dir, [
+            "for-each-ref",
+            "--format=%(refname:lstrip=3)",
+            "refs/remotes/origin/",
+        ]))?
+        parse_remote_branch_lines(raw)
+    }
+
+    fn ref_exists(dir: str, ref_name: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, [
+            "show-ref",
+            "--verify",
+            "--quiet",
+            ref_name.clone(),
+        ]))
+        res.is_ok()
+    }
+
+    fn main_branch(dir: str) -> str fails { Error } {
+        try { git.default_branch(dir)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
+    }
+
+    fn init_bare(dir: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["init", "--bare", "-b", branch.clone(), "--", ".git"]))?
+    }
+
+    fn clone_bare(url: str, dir: str, quiet: bool) fails { Error } {
+        run_git(git_in(dir, build_clone_args(url)), quiet)?
+    }
+
+    fn fetch_origin(dir: str, quiet: bool) fails { Error } {
+        run_git(git_in(dir, ["fetch", "origin"]), quiet)?
+    }
+
+    fn has_remote_fetch(dir: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["config", "--get", "remote.origin.fetch"]))
+        res.is_ok()
+    }
+
+    fn set_remote_fetch(dir: str) fails { Error } {
+        let _ = run_capture(git_in(dir, [
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ]))?
+    }
+
+    fn has_tracked_file(dir: str, spec: str) -> bool {
+        let res: Result<str, Error> = try run_capture(git_in(dir, ["cat-file", "-e", spec.clone()]))
+        res.is_ok()
+    }
+
+    fn worktree_add_orphan_locked(dir: str, path: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_orphan_locked_args(path, branch)))?
+    }
+
+    fn worktree_add_locked(dir: str, path: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_worktree_locked_args(path, branch)))?
+    }
+
+    fn worktree_add(
+        dir: str,
+        path: str,
+        branch: str,
+        existing: bool,
+        from_ref: Option<str>,
+        quiet: bool,
+    ) fails { Error } {
+        run_git(git_in(dir, build_worktree_add_args(path, branch, existing, from_ref)), quiet)?
+    }
+
+    fn worktree_add_detached(dir: str, path: str, from_ref: Option<str>, quiet: bool) fails { Error } {
+        run_git(git_in(dir, build_worktree_add_detached_args(path, from_ref)), quiet)?
+    }
+
+    fn worktree_add_track(
+        dir: str,
+        path: str,
+        branch: str,
+        remote_ref: str,
+        quiet: bool,
+    ) fails { Error } {
+        run_git(git_in(dir, build_worktree_add_track_args(path, branch, remote_ref)), quiet)?
+    }
+
+    fn switch_new_branch(dir: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_switch_new_branch_args(branch)))?
+    }
+
+    fn stash_push(dir: str, message: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_stash_push_args(message)))?
+    }
+
+    fn stash_apply(dir: str, stash_ref: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_stash_apply_args(stash_ref)))?
+    }
+
+    fn stash_drop(dir: str, stash_ref: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_stash_drop_args(stash_ref)))?
+    }
+
+    fn worktree_remove(dir: str, path: str, force: bool) fails { Error } {
+        let _ = run_capture(git_in(dir, build_worktree_remove_args(path, force)))?
+    }
+
+    fn worktree_prune(dir: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["worktree", "prune"]))?
+    }
+
+    fn delete_branch(dir: str, branch: str, force: bool) fails { Error } {
+        let _ = run_capture(git_in(dir, build_delete_branch_args(branch, force)))?
+    }
+
+    fn set_upstream(dir: str, branch: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_set_upstream_args(branch)))?
+    }
+
+    fn add_file(dir: str, file: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["add", "--", file.clone()]))?
+    }
+
+    fn add_and_commit(dir: str, message: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["add", "."]))?
+        let _ = run_capture(git_in(dir, ["commit", "-m", message.clone()]))?
+    }
+
+    fn checkout_file(dir: str, file: str) fails { Error } {
+        let _ = run_capture(git_in(dir, ["checkout", "HEAD", "--", file.clone()]))?
+    }
+
+    fn is_clean(dir: str) -> bool fails { Error } {
+        try { git.is_clean(dir)? } catch {
+            git.Error.NotInRepo => fail .NotInRepo,
+            git.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
+        }
+    }
+
+    fn merge_ff_only(dir: str, target: str) fails { Error } {
+        let _ = run_capture(git_in(dir, build_ff_only_args(target)))?
+    }
+
+    fn rebase(dir: str, target: str) fails { Error } {
+        run_interactive(git_in(dir, build_rebase_args(target)))?
+    }
+}
+
+/// Parses the output of `git worktree list --porcelain` into structured `Worktree` entries.
+priv fn parse_porcelain(input: str) -> Vec<Worktree> {
+    let out: Vec<Worktree> = []
+    let current: Option<Worktree> = .None
+
+    for raw_line in input.lines() {
+        let line = if raw_line.ends_with("\r") {
+            raw_line[0..(raw_line.len() - 1)].clone()
+        } else {
+            raw_line.clone()
+        }
+
+        if line.is_empty() {
+            flush_worktree_entry(mut out, std.mem.take(mut current))
+            continue
+        }
+
+        if strip_prefix(line, "worktree ") is .Some(path) {
+            flush_worktree_entry(mut out, std.mem.take(mut current))
+            current = .Some(Worktree {
+                path,
+                head: "",
+                branch: .None,
+                bare: false,
+                detached: false,
+                locked: false,
+                lock_reason: .None,
+                prunable: false,
+                prunable_reason: .None,
+            })
+            continue
+        }
+
+        let .Some(wt) = std.mem.take(mut current) else {
+            continue
+        }
+        apply_porcelain_line(mut wt, line)
+        current = .Some(move wt)
+    }
+
+    flush_worktree_entry(mut out, move current)
+    out
+}
+
+priv fn apply_porcelain_line(mut wt: Worktree, line: str) {
+    if strip_prefix(line, "HEAD ") is .Some(head) {
+        wt.head = head
+    } else if strip_prefix(line, "branch ") is .Some(ref_name) {
+        let short = strip_prefix(ref_name, BRANCH_PREFIX) ?? ref_name
+        wt.branch = .Some(short)
+    } else if line == "bare" {
+        wt.bare = true
+    } else if line == "detached" {
+        wt.detached = true
+    } else if line == "locked" {
+        wt.locked = true
+    } else if strip_prefix(line, "locked ") is .Some(reason) {
+        wt.locked = true
+        wt.lock_reason = .Some(reason)
+    } else if line == "prunable" {
+        wt.prunable = true
+    } else if strip_prefix(line, "prunable ") is .Some(reason) {
+        wt.prunable = true
+        wt.prunable_reason = .Some(reason)
+    }
+}
+
+priv fn parse_remote_branch_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim()
+        if trimmed.is_empty() || trimmed == "origin" || trimmed == "origin/HEAD" || trimmed.contains("->") {
+            continue
+        }
+        let branch = strip_prefix(trimmed, "origin/") ?? trimmed
+        if branch.is_empty() || branch == "HEAD" {
+            continue
+        }
+        if seen.insert(branch.clone()) {
+            out.push(move branch)
+        }
+    }
+    out
+}
+
+priv fn parse_local_branch_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for raw_line in raw.lines() {
+        let branch = raw_line.trim()
+        if branch.is_empty() {
+            continue
+        }
+        if seen.insert(branch.clone()) {
+            out.push(move branch)
+        }
+    }
+    out
+}
+
+priv fn build_clone_args(url: str) -> Vec<str> {
+    [
+        "clone",
+        "--bare",
+        "--config",
+        "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
+        "--",
+        url.clone(),
+        ".git",
+    ]
+}
+
+priv fn build_orphan_locked_args(path: str, branch: str) -> Vec<str> {
+    ["worktree", "add", "--orphan", "-b", branch.clone(), "--lock", "--", path.clone()]
+}
+
+priv fn build_worktree_locked_args(path: str, branch: str) -> Vec<str> {
+    ["worktree", "add", "--lock", "--", path.clone(), branch.clone()]
+}
+
+priv fn build_worktree_add_args(
+    path: str,
+    branch: str,
+    existing: bool,
+    from_ref: Option<str>,
+) -> Vec<str> {
+    if existing {
+        return ["worktree", "add", "--", path.clone(), branch.clone()]
+    }
+    let args: Vec<str> = ["worktree", "add", "-b", branch.clone(), "--", path.clone()]
+    if from_ref is .Some(base) {
+        args.push(base.clone())
+    }
+    args
+}
+
+priv fn build_worktree_add_detached_args(path: str, from_ref: Option<str>) -> Vec<str> {
+    let args: Vec<str> = ["worktree", "add", "--detach", "--", path.clone()]
+    if from_ref is .Some(base) {
+        args.push(base.clone())
+    }
+    args
+}
+
+priv fn build_worktree_add_track_args(path: str, branch: str, remote_ref: str) -> Vec<str> {
+    ["worktree", "add", "--track", "-b", branch.clone(), "--", path.clone(), remote_ref.clone()]
+}
+
+priv fn build_switch_new_branch_args(branch: str) -> Vec<str> {
+    ["switch", "-c", branch.clone()]
+}
+
+priv fn build_stash_push_args(message: str) -> Vec<str> {
+    ["stash", "push", "--include-untracked", "-m", message.clone()]
+}
+
+priv fn build_stash_apply_args(stash_ref: str) -> Vec<str> {
+    ["stash", "apply", "--index", stash_ref.clone()]
+}
+
+priv fn build_stash_drop_args(stash_ref: str) -> Vec<str> {
+    ["stash", "drop", stash_ref.clone()]
+}
+
+priv fn build_worktree_remove_args(path: str, force: bool) -> Vec<str> {
+    let args: Vec<str> = ["worktree", "remove"]
+    if force {
+        args.push("--force")
+        args.push("--force")
+    }
+    args.push("--")
+    args.push(path.clone())
+    args
+}
+
+priv fn build_delete_branch_args(branch: str, force: bool) -> Vec<str> {
+    let flag = if force { "-D" } else { "-d" }
+    ["branch", flag, "--", branch.clone()]
+}
+
+priv fn build_set_upstream_args(branch: str) -> Vec<str> {
+    ["branch", "--set-upstream-to=origin/${branch}", "--", branch.clone()]
+}
+
+priv fn build_ff_only_args(target: str) -> Vec<str> {
+    ["merge", "--ff-only", "--", target.clone()]
+}
+
+priv fn build_rebase_args(target: str) -> Vec<str> {
+    ["rebase", "--", target.clone()]
+}
+
+priv fn git_in(dir: str, move args: Vec<str>) -> process.CommandSpec {
+    let cwd: Option<str> = if dir.is_empty() { .None } else { .Some(dir.clone()) }
+    process.CommandSpec { program: "git", args, cwd }
+}
+
+priv fn run_git(move spec: process.CommandSpec, quiet: bool) needs { std.sys.Process } fails { Error } {
+    if quiet {
+        let _ = run_capture(move spec)?
+    } else {
+        run_interactive(move spec)?
+    }
+}
+
+priv fn flush_worktree_entry(mut out: Vec<Worktree>, move current: Option<Worktree>) {
+    if move current is .Some(wt) {
+        out.push(move wt)
+    }
+}
+
+priv fn strip_prefix(s: str, prefix: str) -> Option<str> {
+    if !s.starts_with(prefix) {
+        return .None
+    }
+    .Some(s[prefix.len()..s.len()].clone())
+}

@@ -1,0 +1,95 @@
+namespace sap
+
+test "cli parses init, add, branch, branches, aliases, prune, root, pr, and shell-init" {
+    assert cli.parse_spec<Cli>(sap_spec(), ["init", "my-repo"])?
+        == .Init { name: "my-repo", branch: "master", no_nix: false, print_path: false }
+
+    assert cli.parse_spec<Cli>(
+        sap_spec(),
+        ["add", "auth", "-t", "fix", "--from", "origin/main", "--fetch", "--no-hooks", "-p"],
+    )? == .Add {
+        name: .Some("auth"),
+        branch_type: "fix",
+        branch: .None,
+        from: .Some("origin/main"),
+        existing: false,
+        detach: false,
+        move_changes: false,
+        fetch: true,
+        no_hooks: true,
+        print_path: true,
+    }
+
+    assert cli.parse_spec<Cli>(sap_spec(), ["add", "-d", "-m", "-p"])? == .Add {
+        name: .None,
+        branch_type: "feature",
+        branch: .None,
+        from: .None,
+        existing: false,
+        detach: true,
+        move_changes: true,
+        fetch: false,
+        no_hooks: false,
+        print_path: true,
+    }
+
+    assert cli.parse_spec<Cli>(sap_spec(), ["branch", "feature/named"])? == .Branch { name: "feature/named" }
+    assert cli.parse_spec<Cli>(sap_spec(), ["branches", "--json", "--fetch"])? == .Branches { json: true, fetch: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["sw", "main"])? == .Switch { name: .Some("main"), print_path: false }
+    assert cli.parse_spec<Cli>(sap_spec(), ["ls", "--json"])? == .List { json: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["rm", "old", "-f", "-D"])? == .Remove { name: .Some("old"), force: true, delete_branch: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["prune", "--dry-run", "-f"])? == .Prune { dry_run: true, keep_branches: false, force: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["root", "--name"])? == .Root { name_only: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["pr", "21", "--no-hooks", "-p"])? == .Pr { number: .Some("21"), no_hooks: true, print_path: true }
+    assert cli.parse_spec<Cli>(sap_spec(), ["shell-init", "bash", "--aliases"])? == .ShellInit { shell: "bash", aliases: true }
+}
+
+test "format_error covers all domain error variants" {
+    assert format_error(.Io { detail: "disk full" }) == "disk full"
+    assert format_error(.CommandFailed { command: "git", detail: "boom" }) == "git: boom"
+    assert format_error(.NotInRepo) == "not inside a git repository"
+    assert format_error(.NotWorktreeRoot { path: "/repo" }).contains("/repo")
+    assert format_error(.InvalidArgument { detail: "bad" }) == "bad"
+    assert format_error(.WorktreeNotFound { query: "foo" }) == "worktree not found: foo"
+    assert format_error(.NoWorktrees) == "no worktrees found"
+    assert format_error(.Cancelled) == "cancelled"
+    assert format_error(.DirtyWorktree { path: "/wt" }).contains("/wt")
+    assert format_error(.LockedWorktree { path: "/wt" }).contains("--force")
+    assert format_error(.CurrentWorktree { path: "/wt" }).contains("current worktree")
+    assert format_error(.DirectoryNotEmpty { path: "/dir" }).contains("/dir")
+    assert format_error(.UnsupportedShell { shell: "zsh" }).contains("zsh")
+}
+
+test "run_cli prints version, writes SAP_CD_FILE, renders JSON/text, and reports errors" {
+    let env = std.sys.EnvMap.from([("SAP_CD_FILE", "/tmp/sap-cd")])?
+
+    provide {
+        std.sys.MemFs,
+        std.sys.Random.Fixed,
+        std.sys.Env.Fixed(move env),
+        std.sys.Stdio.Capture,
+        Workspace.Live,
+        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockGitHub([]),
+        MockTools(false, false),
+        MockPicker(.None),
+    } {
+        assert run_cli(["-v"], "/repos/app.git/main", "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["switch", "login"], "/repos/app.git/main", "9.9.9") == 0u8
+        assert std.sys.Fs.read_text("/tmp/sap-cd")? == "/repos/app.git/login"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["branches", "--json"], "/repos/app.git/main", "9.9.9") == 0u8
+        let decoded = std.json.decode<BranchList>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert decoded == BranchList { local: ["feature/draft"], remote: ["feature/review-pr"] }
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        assert run_cli(["switch", "nope"], "/repos/app.git/main", "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("worktree not found: nope")
+    }
+}

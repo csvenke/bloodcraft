@@ -1,0 +1,40 @@
+namespace sap
+
+@derive(Eq, Show)
+pub struct PullRequest {
+    pub number: u64,
+    pub title: str,
+    pub head_ref: str,
+    pub author: str = "",
+    pub is_cross_repo: bool = false,
+}
+
+pub fn parse_pr_number(raw: str) -> u64 fails { Error } {
+    let trimmed = raw.trim()
+    let digits = if trimmed.starts_with("#") {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    if digits.is_empty() || !is_all_ascii_digits(digits) {
+        fail .InvalidArgument { detail: "invalid pull request number: ${raw}" }
+    }
+    let val = try { std.num.parse_u64(digits)? } catch {
+        std.Malformed { .. } | std.Overflow =>
+            fail .InvalidArgument { detail: "invalid pull request number: ${raw}" },
+    }
+    if val == 0 {
+        fail .InvalidArgument { detail: "invalid pull request number: ${raw}" }
+    }
+    val
+}
+
+priv fn is_all_ascii_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}

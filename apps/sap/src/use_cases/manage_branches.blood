@@ -1,0 +1,61 @@
+namespace sap
+
+/// Creates and switches to a new branch inside the current worktree.
+pub fn create_branch(cwd: str, name: str) -> Outcome needs { Workspace, Git } fails { Error } {
+    validate_branch_name(name)?
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let _ = Git.common_dir(resolved_cwd)?
+    let all = Git.list_worktrees(resolved_cwd)?
+    let .Some(_) = find_current_worktree(all.view_of(), resolved_cwd) else {
+        fail .InvalidArgument { detail: "sap branch must be run from inside a worktree" }
+    }
+    Git.switch_new_branch(resolved_cwd, name)?
+    .NotesOnly([.SwitchedToNewBranch { name: name.clone() }])
+}
+
+/// Lists unchecked-out local and remote branches.
+pub fn list_branches(cwd: str, fetch: bool) -> Outcome needs { Workspace, Git } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let repo_base = resolve_repo_base(resolved_cwd)?
+    if fetch {
+        Git.fetch_origin(repo_base, true)?
+    }
+
+    let worktrees = Git.list_worktrees(repo_base)?
+    let local = Git.list_local_branches(repo_base)?
+    let remote = Git.list_remote_branches(repo_base)?
+    let available = filter_available_branches(local.view_of(), remote.view_of(), worktrees.view_of())
+    .BranchesListed(available)
+}
+
+/// Fetches origin, fast-forwards the main worktree, and rebases the current worktree.
+pub fn sync_worktree(cwd: str) -> Outcome needs { Workspace, Git } fails { Error } {
+    let resolved_cwd = Workspace.resolve_dir(cwd)
+    let _ = Git.common_dir(resolved_cwd)?
+    let all = Git.list_worktrees(resolved_cwd)?
+
+    let .Some(cur_wt) = find_current_worktree(all.view_of(), resolved_cwd) else {
+        fail .InvalidArgument { detail: "sap sync must be run from inside a worktree" }
+    }
+    if cur_wt.locked && cur_wt.branch == .Some("nix") {
+        fail .InvalidArgument { detail: "cannot sync the nix orphan worktree onto the default branch" }
+    }
+
+    Git.fetch_origin(resolved_cwd, false)?
+    let main_branch = Git.main_branch(resolved_cwd)?
+    let notes: Vec<Note> = []
+
+    if find_by_branch(all.view_of(), main_branch) is .Some(main_wt) {
+        if !is_within_path(resolved_cwd, main_wt.path) {
+            if !Git.is_clean(main_wt.path)? {
+                fail .DirtyWorktree { path: main_wt.path.clone() }
+            }
+            Git.merge_ff_only(main_wt.path, "origin/${main_branch}")?
+            notes.push(.FastForwardedMain { branch: main_branch.clone() })
+        }
+    }
+
+    Git.rebase(resolved_cwd, "origin/${main_branch}")?
+    notes.push(.RebasedOnto { branch: main_branch })
+    .NotesOnly(notes)
+}

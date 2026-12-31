@@ -1,37 +1,5 @@
 namespace sap
 
-priv const ICON_WORKTREE: str = ""
-priv const ICON_LOCKED: str = ""
-priv const ICON_PRUNABLE: str = ""
-priv const ICON_PR: str = ""
-
-pub fn worktree_icon(wt: Worktree) -> str {
-    if wt.prunable {
-        return ICON_PRUNABLE
-    }
-    if wt.locked {
-        return ICON_LOCKED
-    }
-    ICON_WORKTREE
-}
-
-pub fn worktree_picker_detail(wt: Worktree, current_dir: str) -> str {
-    let parts: Vec<str> = [worktree_ref_label(wt)]
-    let is_cur = !wt.bare && is_within_path(current_dir, wt.path)
-    if is_cur {
-        parts.push("current")
-    }
-    for flag in worktree_flags(wt) {
-        parts.push(flag.clone())
-    }
-    std.text.join(parts, " · ")
-}
-
-pub service Picker {
-    fn pick(title: str, worktrees: [Worktree], current_dir: str) -> Option<Worktree> fails { Error }
-    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error }
-}
-
 pub layer Picker.Live: Picker needs {
     terminal.HostSys,
     terminal.TermWakeCtlSys,

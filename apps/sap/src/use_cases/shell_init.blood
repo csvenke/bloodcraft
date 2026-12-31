@@ -1,7 +1,11 @@
 namespace sap
 
-/// Generates shell integration code for the requested shell.
-pub fn render_shell_init(shell: str, aliases: bool) -> str fails { Error } {
+/// Renders the shell integration script for `shell`.
+pub fn generate_shell_init(shell: str, aliases: bool) -> Outcome fails { Error } {
+    .ShellInitScript(render_shell_init(shell, aliases)?)
+}
+
+priv fn render_shell_init(shell: str, aliases: bool) -> str fails { Error } {
     if shell != "bash" {
         fail .UnsupportedShell { shell: shell.clone() }
     }
