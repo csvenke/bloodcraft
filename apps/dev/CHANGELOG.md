@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/csvenke/bloodworks/compare/dev/v0.1.2...dev/v0.1.3) (2026-12-31)
+
+
+### Features
+
+* **dev:** add --shell-init bash for safe dc navigation ([fa5f5ee](https://github.com/csvenke/bloodworks/commit/fa5f5eef2a4fc4a33f8ce44285f2421a50de7dd1))
+
 ## [0.1.2](https://github.com/csvenke/bloodworks/compare/dev/v0.1.1...dev/v0.1.2) (2026-12-29)
 
 

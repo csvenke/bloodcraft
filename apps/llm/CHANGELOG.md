@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.3](https://github.com/csvenke/bloodworks/compare/llm/v0.1.2...llm/v0.1.3) (2026-12-31)
+
+
+### Features
+
+* **llm:** add --print flag to llm commit ([3a520bc](https://github.com/csvenke/bloodworks/commit/3a520bc461d0e2cd62804fe86207f974aa4b2966))
+
+
+### Bug Fixes
+
+* **llm:** fall back to origin/main or origin/master when origin/HEAD is unset ([11cbe64](https://github.com/csvenke/bloodworks/commit/11cbe64b5faef19941f406a6bddc39f9466bb274))
+
 ## [0.1.2](https://github.com/csvenke/bloodworks/compare/llm/v0.1.1...llm/v0.1.2) (2026-12-29)
 
 
