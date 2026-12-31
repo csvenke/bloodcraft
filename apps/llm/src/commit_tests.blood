@@ -93,23 +93,38 @@ test "extract_issue finds JIRA-style keys in branch names" {
     assert extract_issue("lowercase-123") == ""
 }
 
-test "prop: extract_issue finds arbitrary injected uppercase-digit key" (seed: u64, mut random: std.Tape) {
-    let _ = seed
-    let left = pick_lower_segment(mut random, 12)
-    let right = pick_lower_segment(mut random, 12)
-    let letters = pick_upper(mut random, 1, 6)
-    let num = random.pick(99_999) + 1
-    let key = "${letters}-${num}"
-    let branch = "${left}/${key}-${right}"
-    assert extract_issue(branch) == key
-}
+test "verify: extract_issue finds injected keys and ignores lowercase branches across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "found_issue")
+    rt.expect(.Sometimes, "no_issue")
 
-test "prop: extract_issue returns empty for arbitrary lowercase-and-digit branches" (seed: u64, mut random: std.Tape) {
-    let _ = seed
-    let a = pick_lower_segment(mut random, 16)
-    let b = pick_lower_segment(mut random, 16)
-    let num = random.pick(9999)
-    assert extract_issue("${a}${num}${b}") == ""
+    let proof = verify.simulate_with(
+        "extract_issue",
+        verify.CampaignOptions { seed: 67u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let left = pick_lower_segment(mut t, 12)
+        let right = pick_lower_segment(mut t, 12)
+        if t.pick(2) == 0 {
+            let letters = pick_upper(mut t, 1, 6)
+            let num = t.pick(99_999) + 1
+            let key = "${letters}-${num}"
+            let branch = "${left}/${key}-${right}"
+            if extract_issue(branch) != key {
+                return verify.Check.fail("found", .Custom("mismatch"), "missed ${key} in ${branch}")
+            }
+            let _ = rt.sometimes("found_issue", true)
+        } else {
+            let num = t.pick(9999)
+            let branch = "${left}${num}${right}"
+            if extract_issue(branch) != "" {
+                return verify.Check.fail("none", .Custom("false_pos"), "unexpected key in ${branch}")
+            }
+            let _ = rt.sometimes("no_issue", true)
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }
 
 test "build_commit_prompt includes branch and issue when present" {
