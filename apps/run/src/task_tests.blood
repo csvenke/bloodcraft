@@ -61,15 +61,42 @@ test "shell_command prefixes cd only when cwd is non-default" {
     assert other.shell_command() == "cd '/work/my app' && npm run dev"
 }
 
-test "prop: safe alphanumeric args are never modified by shell_quote" (seed: u64, mut t: std.Tape) {
-    let s = pick_safe_word(mut t, 16)
-    assert shell_quote(s) == s
-}
+test "verify: shell_quote preserves safe args and safely quotes spaces and apostrophes" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "safe_unmodified")
+    rt.expect(.Sometimes, "quoted_space")
+    rt.expect(.Sometimes, "escaped_quote")
 
-test "prop: args with space are always wrapped in single quotes" (seed: u64, mut t: std.Tape) {
-    let a = pick_safe_word(mut t, 8)
-    let b = pick_safe_word(mut t, 8)
-    let quoted = shell_quote("${a} ${b}")
-    assert quoted.starts_with("'")
-    assert quoted.ends_with("'")
+    let proof = verify.simulate_with(
+        "shell_quote",
+        verify.CampaignOptions { seed: 11u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let kind = t.pick(3)
+        if kind == 0 {
+            let s = pick_safe_word(mut t, 16)
+            if shell_quote(s) != s {
+                return verify.Check.fail("safe", .Custom("modified"), "modified safe arg ${s}")
+            }
+            let _ = rt.sometimes("safe_unmodified", true)
+        } else if kind == 1 {
+            let a = pick_safe_word(mut t, 8)
+            let b = pick_safe_word(mut t, 8)
+            let quoted = shell_quote("${a} ${b}")
+            if quoted != "'${a} ${b}'" {
+                return verify.Check.fail("space", .Custom("quoting"), "bad quote ${quoted}")
+            }
+            let _ = rt.sometimes("quoted_space", true)
+        } else {
+            let a = pick_safe_word(mut t, 6)
+            let b = pick_safe_word(mut t, 6)
+            let quoted = shell_quote("${a}'${b}")
+            if quoted != "'${a}'\\''${b}'" {
+                return verify.Check.fail("quote", .Custom("escaping"), "bad escape ${quoted}")
+            }
+            let _ = rt.sometimes("escaped_quote", true)
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }

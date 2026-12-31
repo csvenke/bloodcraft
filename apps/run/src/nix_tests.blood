@@ -55,13 +55,31 @@ test "discover_nix combines nix/scripts (including symlinks), flake apps, and st
     }
 }
 
-test "prop: parse_flake_apps emits unique generated names and skips default" (seed: u64, mut t: std.Tape) {
-    let _ = seed
-    let a = "app_${pick_safe_word(mut t, 8)}"
-    let b = "cmd_${pick_safe_word(mut t, 8)}"
-    let content = "apps = {\n  default = { type = \"app\"; };\n  ${a} = { type = \"app\"; };\n  ${b} = { type = \"app\"; };\n  ${a} = { type = \"app\"; };\n};\n"
-    let got = parse_flake_apps(content)
-    assert got.len() == 2
-    assert got[0] == a
-    assert got[1] == b
+test "verify: parse_flake_apps matches oracle and skips default and system keys across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "with_system_key")
+    rt.expect(.Sometimes, "without_system_key")
+
+    let proof = verify.simulate_with(
+        "parse_flake_apps",
+        verify.CampaignOptions { seed: 41u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let a = "app_${pick_safe_word(mut t, 6)}"
+        let b = "cmd_${pick_safe_word(mut t, 6)}"
+        let sys_line = if t.pick(2) == 1 {
+            let _ = rt.sometimes("with_system_key", true)
+            "  x86_64-linux = { type = \"app\"; };\n"
+        } else {
+            let _ = rt.sometimes("without_system_key", true)
+            ""
+        }
+        let content = "apps = {\n  default = { type = \"app\"; };\n${sys_line}  ${a} = { type = \"app\"; };\n  ${b} = { type = \"app\"; };\n  ${a} = { type = \"app\"; };\n};\n"
+        let got = parse_flake_apps(content)
+        if got != [a, b] {
+            return verify.Check.fail("oracle", .Custom("mismatch"), "got ${got.len()} entries")
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }

@@ -99,23 +99,44 @@ test "discover_node returns empty without package.json or tool" {
     }
 }
 
-test "prop: parse_package_scripts roundtrips generated script names" (seed: u64, mut t: std.Tape) {
-    let n = t.pick(6)
-    let buf = "{\"scripts\":{"
-    let expected: Vec<str> = []
-    for i in 0..n {
-        if i > 0 {
-            buf.push(",")
-        }
-        let name = "s${i}_${pick_safe_word(mut t, 6)}"
-        buf.push("\"${name}\":\"echo ${i}\"")
-        expected.push(name)
-    }
-    buf.push("}}")
+test "verify: parse_package_scripts round-trips generated script names across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "empty_scripts")
+    rt.expect(.Sometimes, "multiple_scripts")
 
-    let parsed = parse_package_scripts(buf)
-    assert parsed.len() == expected.len()
-    for i in 0..expected.len() {
-        assert parsed[i].0 == expected[i]
+    let proof = verify.simulate_with(
+        "parse_package_scripts",
+        verify.CampaignOptions { seed: 17u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let n = t.pick(6)
+        let buf = "{\"scripts\":{"
+        let expected: Vec<str> = []
+        for i in 0..n {
+            if i > 0 {
+                buf.push(",")
+            }
+            let name = "s${i}_${pick_safe_word(mut t, 6)}"
+            buf.push("\"${name}\":\"echo ${i}\"")
+            expected.push(name)
+        }
+        buf.push("}}")
+
+        let parsed = parse_package_scripts(buf)
+        if parsed.len() != expected.len() {
+            return verify.Check.fail("len", .Custom("mismatch"), "got ${parsed.len()} want ${expected.len()}")
+        }
+        for i in 0..expected.len() {
+            if parsed[i].0 != expected[i] {
+                return verify.Check.fail("name", .Custom("mismatch"), "got ${parsed[i].0} want ${expected[i]}")
+            }
+        }
+        if n == 0 {
+            let _ = rt.sometimes("empty_scripts", true)
+        } else if n > 1 {
+            let _ = rt.sometimes("multiple_scripts", true)
+        }
+        .Pass
     }
+    proof.assert_ok()
 }

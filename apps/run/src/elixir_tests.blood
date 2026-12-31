@@ -61,13 +61,32 @@ test "discover_elixir combines aliases, standard tasks, and phoenix detection" {
     }
 }
 
-test "prop: parse_mix_aliases emits unique generated names" (seed: u64, mut t: std.Tape) {
-    let _ = seed
-    let a = "a_${pick_safe_word(mut t, 8)}"
-    let b = "b_${pick_safe_word(mut t, 8)}"
-    let content = "defp aliases do\n  [\n    \"${a}\": [\"deps.get\"],\n    \"${b}\": [\"compile\"],\n    \"${a}\": [\"test\"]\n  ]\nend\n"
-    let got = parse_mix_aliases(content)
-    assert got.len() == 2
-    assert got[0] == a
-    assert got[1] == b
+test "verify: parse_mix_aliases matches oracle for bare and quoted keys across 200 trials" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "quoted_key")
+    rt.expect(.Sometimes, "bare_key")
+
+    let proof = verify.simulate_with(
+        "parse_mix_aliases",
+        verify.CampaignOptions { seed: 37u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let a = "a_${pick_safe_word(mut t, 6)}"
+        let b = "b_${pick_safe_word(mut t, 6)}"
+        let quote_a = t.pick(2) == 1
+        let line_a = if quote_a {
+            let _ = rt.sometimes("quoted_key", true)
+            "    \"${a}\": [\"deps.get\"],\n"
+        } else {
+            let _ = rt.sometimes("bare_key", true)
+            "    ${a}: [\"deps.get\"],\n"
+        }
+        let content = "defp aliases do\n  [\n${line_a}    \"${b}\": [\"compile\"],\n    \"${a}\": [\"test\"]\n  ]\nend\n"
+        let got = parse_mix_aliases(content)
+        if got != [a, b] {
+            return verify.Check.fail("oracle", .Custom("mismatch"), "got ${got.len()} entries")
+        }
+        .Pass
+    }
+    proof.assert_ok()
 }

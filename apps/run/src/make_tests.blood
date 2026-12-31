@@ -65,18 +65,40 @@ test "discover_make returns empty without make tool or Makefile" {
     }
 }
 
-test "prop: parse_makefile_targets never emits dot targets, duplicates, or pattern rules" (seed: u64, mut t: std.Tape) {
-    let n = t.pick(8)
-    let buf = ".PHONY: all\n%.o: %.c\n"
-    for _ in 0..n {
-        let name = pick_safe_word(mut t, 8)
-        buf.push("${name}:\n\techo ok\n")
+test "verify: parse_makefile_targets matches oracle and excludes dot/pattern/duplicate targets" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "deduped")
+    rt.expect(.Sometimes, "empty_targets")
+
+    let proof = verify.simulate_with(
+        "parse_makefile_targets",
+        verify.CampaignOptions { seed: 23u64, trials: 200u64 },
+        mut rt,
+    ) { mut t, mut rt =>
+        let n = t.pick(8)
+        let buf = ".PHONY: all\n%.o: %.c\n"
+        let expected: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        for i in 0..n {
+            let name = if i > 0 && t.pick(3) == 0 {
+                let _ = rt.sometimes("deduped", true)
+                expected[0].clone()
+            } else {
+                pick_safe_word(mut t, 8)
+            }
+            buf.push("${name}:\n\techo ok\n")
+            if seen.insert(name.clone()) {
+                expected.push(name)
+            }
+        }
+        if n == 0 {
+            let _ = rt.sometimes("empty_targets", true)
+        }
+        let targets = parse_makefile_targets(buf)
+        if targets != expected {
+            return verify.Check.fail("oracle", .Custom("mismatch"), "got ${targets.len()} want ${expected.len()}")
+        }
+        .Pass
     }
-    let targets = parse_makefile_targets(buf)
-    let seen: Set<str> = Set.new()
-    for target in targets {
-        assert !target.starts_with(".")
-        assert !target.contains("%")
-        assert seen.insert(target.clone())
-    }
+    proof.assert_ok()
 }
