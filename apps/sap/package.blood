@@ -1,4 +1,4 @@
-/// `sap`: git worktree manager for the terminal, written in Blood.
+/// `sap`: opinionated bare-repo git worktree manager, written in Blood.
 Package {
     name: "sap"
     version: "0.1.6" // x-release-please-version

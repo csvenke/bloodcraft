@@ -130,7 +130,7 @@ pub enum Cli {
 }
 
 pub fn sap_spec() -> cli.Spec {
-    let spec = cli.root("sap", "Git worktree manager for the terminal")
+    let spec = cli.root("sap", "Opinionated bare-repo git worktree manager")
     cli.Command.spec<Cli>(mut spec, cli.ROOT_CMD)
     cli.with_usage_lines(move spec, ["sap <command> [options]"])
 }

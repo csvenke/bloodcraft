@@ -1,6 +1,6 @@
 # sap
 
-Git worktree manager for the terminal, written in [Blood](https://github.com/anomalyco/blood).
+Opinionated bare-repo git worktree manager.
 
 ## Install
 
