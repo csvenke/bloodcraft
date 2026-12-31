@@ -1,0 +1,55 @@
+namespace llm
+
+test "ask_question joins words and returns provider response" {
+    provide { Provider.Recording("Blood is a systems language.") } {
+        let answer = ask_question(["what", "is", "Blood?"])?
+        assert answer == "Blood is a systems language."
+        assert ProviderSpy.last_call() == RecordedPrompt {
+            system: "",
+            user_msg: "what is Blood?",
+        }
+    }
+}
+
+test "ask_question handles single word, empty reply, missing args, and provider errors" {
+    provide { Provider.Recording("") } {
+        assert ask_question(["test"])? == ""
+        assert (try ask_question([])) == .Err(.Usage { message: "usage: llm ask <question>" })
+    }
+
+    provide { Provider.Failing(.Network { detail: "network error" }) } {
+        assert (try ask_question(["hello"])) == .Err(.Network { detail: "network error" })
+    }
+}
+
+@derive(Eq, Show)
+priv struct RecordedPrompt {
+    system: str = "",
+    user_msg: str = "",
+}
+
+priv service ProviderSpy {
+    fn last_call() -> RecordedPrompt
+}
+
+pub layer Provider.Recording(move reply: str): Provider, ProviderSpy {
+    let state: Shared<Mutex<RecordedPrompt>> = Shared.new_mutex(RecordedPrompt {})
+
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        Shared.with_mutex(state) { mut rec =>
+            rec.system = system.clone()
+            rec.user_msg = user_msg.clone()
+        }
+        reply.clone()
+    }
+
+    fn last_call() -> RecordedPrompt {
+        Shared.with_mutex(state) { rec => rec.clone() }
+    }
+}
+
+pub layer Provider.Failing(move err: Error): Provider {
+    fn complete(_system: str, _user_msg: str) -> str fails { Error } {
+        fail err.clone()
+    }
+}

@@ -1,0 +1,11 @@
+namespace llm
+
+/// Sends a free-form question to the configured LLM provider.
+pub fn ask_question(words: [str]) -> str needs { Provider } fails { Error } {
+    if words.is_empty() {
+        fail .Usage { message: "usage: llm ask <question>" }
+    }
+
+    let question = std.text.join(words.to_vec(), " ")
+    Provider.complete("", question)?
+}

@@ -1,0 +1,205 @@
+namespace llm
+
+/// Driving CLI adapter: parses subcommands, wires provider config/spinner, and renders output to stdio.
+pub fn run_cli(args: [str], version: str, spinner: bool) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    http.Client,
+    std.tasks.Tasks,
+    Git,
+    GitHub,
+} {
+    let command = try { parse_cli_command(args)? } catch {
+        usage => return cli.report(move usage),
+    }
+
+    match move command {
+        .PrintVersion => write_stdout_line(version),
+        .ShowHelp => write_short_help(),
+        .RunLlm(llm_cmd) => run_llm_command(move llm_cmd, spinner),
+    }
+}
+
+@derive(Eq, Show)
+priv enum LlmCommand {
+    Ask { words: Vec<str> },
+    Commit { mode: CommitMode, action: CommitAction },
+    OpenPr,
+}
+
+@derive(Eq, Show)
+priv enum CliCommand {
+    PrintVersion,
+    ShowHelp,
+    RunLlm(LlmCommand),
+}
+
+priv fn run_llm_command(move cmd: LlmCommand, spinner: bool) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    http.Client,
+    std.tasks.Tasks,
+    Git,
+    GitHub,
+} {
+    let config = try { resolve_provider_config()? } catch {
+        err => return report_error(err),
+    }
+
+    let output = try {
+        provide { Provider.Live(move config) } {
+            if spinner {
+                provide { Provider.WithSpinner } {
+                    dispatch_llm_command(move cmd)?
+                }
+            } else {
+                dispatch_llm_command(move cmd)?
+            }
+        }
+    } catch {
+        err => return report_error(err),
+    }
+
+    match output {
+        .Some(line) => write_stdout_line(line),
+        .None => 0u8,
+    }
+}
+
+priv fn dispatch_llm_command(move cmd: LlmCommand) -> Option<str> needs {
+    Provider,
+    Git,
+    GitHub,
+} fails { Error } {
+    match move cmd {
+        .Ask { words } => .Some(ask_question(words.view_of())?),
+        .Commit { mode, action } => format_commit_outcome(draft_commit(mode, action)?),
+        .OpenPr => .Some(format_pr_outcome(open_pull_request()?)),
+    }
+}
+
+priv fn format_commit_outcome(outcome: CommitOutcome) -> Option<str> {
+    match outcome {
+        .Drafted(message) => .Some(message.clone()),
+        .Committed => .None,
+    }
+}
+
+priv fn format_pr_outcome(outcome: PrOutcome) -> str {
+    match outcome {
+        .Created { url } => url.clone(),
+        .Updated => "Pull request updated successfully",
+    }
+}
+
+priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
+    let parsed = cli.parse_spec<CliArgs>(llm_cli_spec(), args)?
+    match parsed {
+        .Root { version } => {
+            if version {
+                .PrintVersion
+            } else {
+                .ShowHelp
+            }
+        },
+        .Ask { question } => .RunLlm(.Ask { words: question.clone() }),
+        .Commit { amend, print_only } => .RunLlm(.Commit {
+            mode: if amend { .Amend } else { .New },
+            action: if print_only { .PrintDraft } else { .CreateCommit },
+        }),
+        .Gh(.Pr) => .RunLlm(.OpenPr),
+    }
+}
+
+priv fn format_error(err: Error) -> str {
+    match err {
+        .NoApiKey => "no API key found. Set OPENROUTER_API_KEY, OPENCODE_ZEN_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY",
+        .InvalidHeader { detail } => "failed to create request: ${detail}",
+        .Http { status, body } => "${status}: ${body}",
+        .Network { detail } => detail.clone(),
+        .Parse { detail } => "failed to parse response: ${detail}",
+        .Api { message } => message.clone(),
+        .Usage { message } => message.clone(),
+        .NoChangesToAmend => "no changes found to amend",
+        .NoStagedChanges => "no staged changes found. Stage your changes with 'git add' first",
+        .MissingGhCli => "gh CLI is required. Install GitHub CLI from https://cli.github.com/",
+        .BaseBranchNotFound { candidates } => {
+            if candidates.is_empty() {
+                return "unable to resolve pull request base branch"
+            }
+            let joined = std.text.join(candidates, ", ")
+            "unable to resolve pull request base branch from candidates: ${joined}"
+        },
+        .EmptyDiff { base } => "no branch changes found against base branch \"${base}\"",
+        .ParsePr { detail } => "parsing generated pull request content: ${detail}",
+        .InvalidPr { detail } => detail.clone(),
+        .CommandFailed { command, detail } => "${command}: ${detail}",
+    }
+}
+
+priv fn report_error(err: Error) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Error: ${format_error(err)}")
+    1u8
+}
+
+priv fn write_short_help() -> u8 needs { std.sys.Stdio } {
+    let help = cli.help(llm_cli_spec(), cli.ROOT_CMD, .Short)
+    let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(help)
+    match move outcome {
+        .Ok(_) | .Err(_) => (),
+    }
+    1u8
+}
+
+priv fn write_stdout_line(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${line}\n")?
+        0u8
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("Error: ${err}")
+            1u8
+        },
+    }
+}
+
+@derive(cli.Command, Copy, Eq, Show)
+priv enum GhArgs {
+    /// Create or update a GitHub pull request
+    Pr,
+}
+
+@derive(cli.Command, Eq, Show)
+priv enum CliArgs {
+    @cli.Command(root: true)
+    Root {
+        @cli.Command(short: "v", help: "print version")
+        version: bool,
+    },
+    /// Ask a question
+    Ask {
+        @cli.Command(
+            positional: true,
+            trailing_var_arg: true,
+            allow_hyphen_values: true,
+            value_name: "QUESTION",
+            help: "question to ask",
+        )
+        question: Vec<str>,
+    },
+    /// Draft a commit message from staged changes
+    Commit {
+        @cli.Command(short: "a", help: "amend the previous commit")
+        amend: bool,
+        @cli.Command(short: "p", long: "print", help: "print drafted commit message without committing")
+        print_only: bool,
+    },
+    /// GitHub-related commands
+    Gh(GhArgs),
+}
+
+priv fn llm_cli_spec() -> cli.Spec {
+    let spec = cli.root("llm", "Draft commits, open PRs, and ask LLMs from your shell")
+    cli.Command.spec<CliArgs>(mut spec, cli.ROOT_CMD)
+    cli.with_usage_lines(move spec, ["llm <command> [options]"])
+}

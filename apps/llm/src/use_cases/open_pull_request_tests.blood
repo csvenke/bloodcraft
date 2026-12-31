@@ -1,0 +1,165 @@
+namespace llm
+
+test "open_pull_request orchestrates create, update, detached HEAD, and GitHub failures" {
+    provide {
+        Provider.Recording("<title>Add feature</title>\n<body>## Summary\n- works</body>"),
+        Git.Fake(FakeGitState { branch: "feature/demo", has_upstream: false }),
+        GitHub.Fake(FakeGitHubState { pr_exists: false }),
+    } {
+        assert open_pull_request()? == .Created { url: "https://github.com/example/repo/pull/123" }
+        assert GitSpy.snapshot().pushed_branch == .Some("feature/demo")
+    }
+
+    provide {
+        Provider.Recording("<title>Detached PR</title>\n<body>Body</body>"),
+        Git.Fake(FakeGitState { branch: "", has_upstream: false }),
+        GitHub.Fake(FakeGitHubState { pr_exists: true }),
+    } {
+        assert open_pull_request()? == .Updated
+        assert GitSpy.snapshot().pushed_branch == .None
+    }
+
+    provide {
+        Provider.Recording("<title>Fail create</title>\n<body>Body</body>"),
+        Git.Fake(FakeGitState { has_upstream: true }),
+        GitHub.Fake(FakeGitHubState { pr_exists: false, create_fails: true }),
+    } {
+        assert (try open_pull_request()) is .Err(.CommandFailed { command: "gh pr create", .. })
+    }
+
+    provide {
+        Provider.Recording("<title>Fail edit</title>\n<body>Body</body>"),
+        Git.Fake(FakeGitState { has_upstream: true }),
+        GitHub.Fake(FakeGitHubState { pr_exists: true, edit_fails: true }),
+    } {
+        assert (try open_pull_request()) is .Err(.CommandFailed { command: "gh pr edit", .. })
+    }
+}
+
+test "resolve_base_branch uses fallback candidates and reports failure" {
+    let fallback_git = FakeGitState {
+        default_branch_fails: true,
+        accepted_base: "origin/master",
+        merge_base: "deadbeef",
+    }
+    provide { Git.Fake(move fallback_git) } {
+        let (base, mb) = resolve_base_branch()?
+        assert base == "origin/master"
+        assert mb == "deadbeef"
+    }
+
+    let missing_git = FakeGitState { default_branch_fails: true, merge_base_fails: true }
+    provide { Git.Fake(move missing_git) } {
+        assert (try resolve_base_branch()).is_err()
+    }
+}
+
+test "generate_pull_request checks gh CLI and empty diff" {
+    provide {
+        Provider.Recording("<title>T</title><body>B</body>"),
+        Git.Fake(FakeGitState {}),
+        GitHub.Fake(FakeGitHubState { has_gh: false }),
+    } {
+        assert (try generate_pull_request("feature/test")) == .Err(.MissingGhCli)
+    }
+
+    provide {
+        Provider.Recording("<title>T</title><body>B</body>"),
+        Git.Fake(FakeGitState { diff_range: "   " }),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        assert (try generate_pull_request("feature/test")) == .Err(.EmptyDiff { base: "origin/main" })
+    }
+}
+
+test "publish_pull_request pushes missing upstream and creates or updates PR" {
+    provide {
+        Git.Fake(FakeGitState { has_upstream: false }),
+        GitHub.Fake(FakeGitHubState { pr_exists: false }),
+    } {
+        let out = publish_pull_request(
+            PullRequest { title: "Add gh pr", body: "## Summary\n- works" },
+            "feature/test",
+        )?
+        assert out == .Created { url: "https://github.com/example/repo/pull/123" }
+        assert GitSpy.snapshot().pushed_branch == .Some("feature/test")
+        assert GitHubSpy.snapshot().created_title == .Some("Add gh pr")
+    }
+
+    provide {
+        Git.Fake(FakeGitState { has_upstream: true }),
+        GitHub.Fake(FakeGitHubState { pr_exists: true }),
+    } {
+        let out = publish_pull_request(
+            PullRequest { title: "Update gh pr", body: "Updated body" },
+            "feature/test",
+        )?
+        assert out == .Updated
+        assert GitSpy.snapshot().pushed_branch == .None
+        assert GitHubSpy.snapshot().edited_title == .Some("Update gh pr")
+    }
+}
+
+test "publish_pull_request rejects empty title or body and propagates push failure" {
+    provide {
+        Git.Fake(FakeGitState { has_upstream: false, push_fails: true }),
+        GitHub.Fake(FakeGitHubState {}),
+    } {
+        assert (try publish_pull_request(PullRequest { title: "  ", body: "body" }, "feature/test"))
+            == .Err(.InvalidPr { detail: "pull request title is required" })
+        assert (try publish_pull_request(PullRequest { title: "title", body: "" }, "feature/test"))
+            == .Err(.InvalidPr { detail: "pull request body is required" })
+        assert (try publish_pull_request(PullRequest { title: "title", body: "body" }, "feature/test")).is_err()
+    }
+}
+
+pub struct FakeGitHubState {
+    pub has_gh: bool = true,
+    pub pr_exists: bool = false,
+    pub edit_fails: bool = false,
+    pub create_fails: bool = false,
+    pub create_output: str = "https://github.com/example/repo/pull/123",
+    pub edited_title: Option<str> = .None,
+    pub created_title: Option<str> = .None,
+}
+
+pub service GitHubSpy {
+    fn snapshot() -> FakeGitHubState
+}
+
+pub layer GitHub.Fake(move initial: FakeGitHubState): GitHub, GitHubSpy {
+    let state: Shared<Mutex<FakeGitHubState>> = Shared.new_mutex(move initial)
+
+    fn has_gh_cli() -> bool {
+        Shared.with_mutex(state) { s => s.has_gh }
+    }
+
+    fn pr_exists() -> bool {
+        Shared.with_mutex(state) { s => s.pr_exists }
+    }
+
+    fn pr_edit(title: str, _body: str) fails { Error } {
+        let fails = Shared.with_mutex(state) { mut s =>
+            s.edited_title = .Some(title.clone())
+            s.edit_fails
+        }
+        if fails {
+            fail .CommandFailed { command: "gh pr edit", detail: "edit failed" }
+        }
+    }
+
+    fn pr_create(title: str, _body: str) -> str fails { Error } {
+        let (fails, out) = Shared.with_mutex(state) { mut s =>
+            s.created_title = .Some(title.clone())
+            (s.create_fails, s.create_output.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "gh pr create", detail: "create failed" }
+        }
+        out
+    }
+
+    fn snapshot() -> FakeGitHubState {
+        Shared.with_mutex(state) { s => s.clone() }
+    }
+}

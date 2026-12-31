@@ -1,0 +1,31 @@
+namespace llm
+
+test "GitHub.Live formats --title= and --body= safely and checks gh availability" {
+    let ok_proc = FakeProcState {
+        next_output: std.sys.Output {
+            status: .Code { code: 0 },
+            stdout: "https://github.com/o/r/pull/1\n",
+            stderr: "",
+        },
+    }
+    provide { FakeProcess(move ok_proc), GitHub.Live } {
+        assert GitHub.has_gh_cli()
+        assert GitHub.pr_create("-leading-dash", "-body")? == "https://github.com/o/r/pull/1"
+        assert ProcessSpy.last_args() == ["pr", "create", "--title=-leading-dash", "--body=-body"]
+    }
+
+    let missing_exit = FakeProcState {
+        next_output: std.sys.Output {
+            status: .Code { code: 127 },
+            stdout: "",
+            stderr: "gh: not found",
+        },
+    }
+    provide { FakeProcess(move missing_exit), GitHub.Live } {
+        assert !GitHub.has_gh_cli()
+    }
+
+    provide { FakeProcess(FakeProcState { fail_io: true }), GitHub.Live } {
+        assert !GitHub.has_gh_cli()
+    }
+}

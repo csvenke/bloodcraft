@@ -1,16 +1,5 @@
 namespace llm
 
-pub service GitHub {
-    fn has_gh_cli() -> bool
-    fn pr_exists() -> bool
-    fn pr_edit(title: str, body: str) fails { Error }
-    fn pr_create(title: str, body: str) -> str fails { Error }
-}
-
-priv fn gh_spec(move args: Vec<str>) -> process.CommandSpec {
-    process.CommandSpec { program: "gh", args }
-}
-
 pub layer GitHub.Live: GitHub needs { std.sys.Process } {
     fn has_gh_cli() -> bool {
         let cmd = std.sys.command("gh")
@@ -34,4 +23,8 @@ pub layer GitHub.Live: GitHub needs { std.sys.Process } {
     fn pr_create(title: str, body: str) -> str fails { Error } {
         run_capture(gh_spec(["pr", "create", "--title=${title}", "--body=${body}"]))?
     }
+}
+
+priv fn gh_spec(move args: Vec<str>) -> process.CommandSpec {
+    process.CommandSpec { program: "gh", args }
 }

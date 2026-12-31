@@ -1,12 +1,12 @@
 namespace llm
 
-pub fn run_capture(move spec: process.CommandSpec) -> str needs { std.sys.Process } fails { Error } {
+priv fn run_capture(move spec: process.CommandSpec) -> str needs { std.sys.Process } fails { Error } {
     try { process.run_capture(move spec)? } catch {
         process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
     }
 }
 
-pub fn run_interactive(move spec: process.CommandSpec) needs { std.sys.Process } fails { Error } {
+priv fn run_interactive(move spec: process.CommandSpec) needs { std.sys.Process } fails { Error } {
     try { process.run_interactive(move spec)? } catch {
         process.Error.CommandFailed { command, detail } => fail .CommandFailed { command, detail },
     }

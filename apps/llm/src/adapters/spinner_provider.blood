@@ -1,0 +1,62 @@
+namespace llm
+
+priv const SPINNER_INTERVAL_MS: i64 = 500
+
+/// Middleware layer that wraps any `Provider` with stderr progress dots every 500ms.
+pub layer Provider.WithSpinner: Provider needs {
+    Provider,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+} {
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        complete_with_spinner(system, user_msg)?
+    }
+}
+
+@derive(Copy)
+priv struct SpinnerState {
+    printed: bool = false,
+}
+
+priv fn complete_with_spinner(system: str, user_msg: str) -> str needs {
+    Provider,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+} fails { Error } {
+    let spinner_state = Shared.new_mutex(SpinnerState {})
+    defer Shared.release_mutex(move spinner_state)
+
+    let result: Result<str, Error> = race {
+        { call_provider_result(system, user_msg) },
+        { spin_until_cancelled(spinner_state) },
+    }
+
+    let printed = Shared.with_mutex(spinner_state) { s => s.printed }
+    if printed {
+        std.sys.Stdio.eprintln("")
+    }
+
+    match move result {
+        .Ok(text) => text,
+        .Err(err) => fail err,
+    }
+}
+
+priv fn call_provider_result(system: str, user_msg: str) -> Result<str, Error> needs { Provider } {
+    try Provider.complete(system, user_msg)
+}
+
+priv fn spin_until_cancelled(
+    state: Shared<Mutex<SpinnerState>>,
+) -> Result<str, Error> needs { std.sys.Stdio, std.tasks.Tasks } {
+    loop {
+        try { std.tasks.sleep(std.time.millis(SPINNER_INTERVAL_MS))? } catch {
+            std.tasks.Cancelled {} => break,
+        }
+        let outcome: Result<(), std.sys.IoError> = try std.sys.Stdio.write_err_bytes(".")
+        if outcome.is_ok() {
+            Shared.with_mutex(state) { mut s => s.printed = true }
+        }
+    }
+    .Err(.Network { detail: "cancelled" })
+}

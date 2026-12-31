@@ -1,0 +1,89 @@
+namespace llm
+
+@derive(Eq, Show)
+pub struct PullRequest {
+    pub title: str,
+    pub body: str,
+}
+
+@derive(Eq, Show)
+pub enum PrOutcome {
+    Created { url: str },
+    Updated,
+}
+
+pub const PR_SYSTEM_PROMPT: str = """
+You generate GitHub pull request metadata from a git diff. Respond with ONLY the following XML-like format and no other text:
+
+<title>concise PR title</title>
+<body>markdown PR description</body>
+
+Rules:
+- Keep the title concise and action-oriented.
+- Body should summarize intent and key changes in markdown.
+- Never include code fences around the response.
+- Never include explanations outside the required tags.
+"""
+
+pub fn build_pr_prompt(diff: str, branch: str, base: str) -> str {
+    if diff.is_empty() {
+        return ""
+    }
+    "Branch: ${branch}\nBase: ${base}\n\n${diff}"
+}
+
+pub fn parse_pull_request(raw: str) -> PullRequest fails { Error } {
+    let title_open = "<title>"
+    let title_close = "</title>"
+    let body_open = "<body>"
+    let body_close = "</body>"
+
+    let t_start = find_required_tag(raw, title_open, 0)?
+    let t_content_start = t_start + title_open.len()
+
+    let t_end = find_required_tag(raw, title_close, t_content_start)?
+    let after_title = t_end + title_close.len()
+
+    let b_start = find_required_tag(raw, body_open, after_title)?
+    if !raw[after_title..b_start].trim().is_empty() {
+        fail .ParsePr { detail: "expected <title> and <body> tags in provider response" }
+    }
+    let b_content_start = b_start + body_open.len()
+
+    let .Some(b_end) = find_last_occurrence(raw, body_close, b_content_start) else {
+        fail .ParsePr { detail: "expected <title> and <body> tags in provider response" }
+    }
+
+    let title = raw[t_content_start..t_end].trim()
+    let body = raw[b_content_start..b_end].trim()
+
+    if title.is_empty() {
+        fail .ParsePr { detail: "generated pull request title is empty" }
+    }
+    if body.is_empty() {
+        fail .ParsePr { detail: "generated pull request body is empty" }
+    }
+
+    PullRequest { title, body }
+}
+
+priv fn find_required_tag(raw: str, tag: str, from: u64) -> u64 fails { Error } {
+    try { raw.find_from(tag, from)? } catch {
+        NotFound {} => fail .ParsePr { detail: "expected <title> and <body> tags in provider response" },
+    }
+}
+
+priv fn find_last_occurrence(haystack: str, needle: str, start: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let pos = start
+    loop {
+        let next_res: Result<u64, NotFound> = try haystack.find_from(needle, pos)
+        if next_res.ok() is .Some(idx) {
+            found = .Some(idx)
+            pos = idx + needle.len()
+        } else {
+            break
+        }
+    }
+    found
+}
