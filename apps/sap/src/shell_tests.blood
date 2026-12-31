@@ -3,7 +3,7 @@ namespace sap
 test "render_shell_init bash wraps cd commands" {
     let script = render_shell_init("bash", false)?
     assert script.contains("sap()")
-    assert script.contains("init|clone|add|switch|sw")
+    assert script.contains("init|clone|add|switch|sw|pr")
     assert script.contains("SAP_CD_FILE")
     assert script.contains("trap 'rm -f -- \"$$_sap_tmp\"' RETURN")
     assert script.contains("cd -- \"$$_sap_target\"")

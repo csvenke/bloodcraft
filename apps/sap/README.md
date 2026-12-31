@@ -44,6 +44,7 @@ eval "$(sap shell-init bash --aliases)"
 | `sap switch [name] [-p]` (`sw`) | Switch worktree (interactive TUI picker when omitted) |
 | `sap list [--json]` (`ls`) | List worktrees in the current repository |
 | `sap remove [name] [-f] [-D]` (`rm`) | Remove a worktree (interactive TUI picker when omitted) |
+| `sap pr [number] [--no-hooks] [-p]` | Create or switch to a worktree for a GitHub pull request (requires `gh`) |
 | `sap prune [--dry-run] [--keep-branches] [-f]` | Prune stale worktrees and delete their branches |
 | `sap sync` | Fetch `origin`, fast-forward main worktree (if present), and rebase current branch (works in any Git repo) |
 | `sap migrate [--no-nix]` | Repair and upgrade an existing worktree repository layout |

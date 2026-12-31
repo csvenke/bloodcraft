@@ -79,6 +79,9 @@ test "cli parses aliases, prune -f, and shell-init" {
     let root = cli.parse_spec<Cli>(sap_spec(), ["root", "--name"])?
     assert root == .Root { name_only: true }
 
+    let pr_cmd = cli.parse_spec<Cli>(sap_spec(), ["pr", "21", "--no-hooks", "-p"])?
+    assert pr_cmd == .Pr { number: .Some("21"), no_hooks: true, print_path: true }
+
     let sh = cli.parse_spec<Cli>(sap_spec(), ["shell-init", "bash", "--aliases"])?
     assert sh == .ShellInit { shell: "bash", aliases: true }
 }
@@ -90,6 +93,7 @@ test "run_cli writes SAP_CD_FILE on switch" {
         TestCdEnv("/tmp/sap-cd"),
         QuietStdio,
         MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        MockGitHub([]),
         MockTools(false, false),
         MockPicker(.None),
     } {

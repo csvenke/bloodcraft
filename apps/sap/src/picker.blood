@@ -3,6 +3,7 @@ namespace sap
 priv const ICON_WORKTREE: str = ""
 priv const ICON_LOCKED: str = ""
 priv const ICON_PRUNABLE: str = ""
+priv const ICON_PR: str = ""
 
 pub fn worktree_icon(wt: Worktree) -> str {
     if wt.prunable {
@@ -28,6 +29,7 @@ pub fn worktree_picker_detail(wt: Worktree, current_dir: str) -> str {
 
 pub service Picker {
     fn pick(title: str, worktrees: [Worktree], current_dir: str) -> Option<Worktree> fails { Error }
+    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error }
 }
 
 pub layer Picker.Live: Picker needs {
@@ -53,6 +55,26 @@ pub layer Picker.Live: Picker needs {
         }
         match chosen {
             .Some(idx) => .Some(worktrees[idx].clone()),
+            .None => .None,
+        }
+    }
+
+    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error } {
+        let items = [
+            picker.Item {
+                label: pr_picker_label(pr),
+                detail: pr_picker_detail(pr),
+                icon: ICON_PR,
+            }
+            for pr in prs
+        ]
+        let chosen = try {
+            picker.run(items.view_of(), picker.Config { title: "Pull Request", compact: true })?
+        } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(prs[idx].clone()),
             .None => .None,
         }
     }
