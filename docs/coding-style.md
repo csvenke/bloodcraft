@@ -33,6 +33,7 @@ Pick names that state *exactly* what something does on first read — never clev
   - `run_command_best_effort` instead of `run_quiet`
 - **Prefer positive booleans:** `update_tab_title: bool` instead of `no_update_title: bool` (eliminates `!no_update_title` double negatives in core code; translate CLI flags like `--no-update-title` at the CLI adapter edge).
 - **Follow the Blood Lexicon (`{"lexicon": true}` in `blood-lint.json`):**
+  - Never repeat the package namespace in `pub` type names (`Action`/`Outcome` in `namespace clot`, not `ClotAction`/`ClotOutcome` — enforced by `lex_stutter_type`).
   - Spell out `Error`, `Options`, `Config`, `Context` (never `Err`, `Opts`, `Cfg`, `Ctx`).
   - Name services after their role noun (`Settings`, `ProjectFinder`, `WorkspaceEditor` — never `*Service`, `*Provider`, `*Backend`).
   - Name layers `Service.Impl` (`Settings.Live`, `ProjectFinder.Live`, `WorkspaceEditor.Fake`).
@@ -41,24 +42,24 @@ Pick names that state *exactly* what something does on first read — never clev
 
 ## 4. Make Illegal States Unrepresentable
 
-Replace boolean flag structs and magic sentinel return values with tagged `enum`s:
+Replace boolean flag structs, mystery boolean parameters, and magic sentinel return values with tagged `enum`s:
 
 ```blood
-// Avoid: print_path + no_update_title allows meaningless combinations,
-// and returning "" to mean "opened editor, print nothing" hides intent.
+// Avoid: boolean flags allow meaningless combinations, `scan(false)` is opaque at call sites,
+// and returning "" to mean "print nothing" hides intent.
 pub struct Options { pub print_path: bool, pub no_update_title: bool }
 
-// Prefer: every state is valid and self-documenting.
+// Prefer: every state is valid and self-documenting at every call site.
+@derive(Copy, Eq, Show)
+pub enum ScanScope {
+    CurrentUser,
+    AllUsers,
+}
+
 @derive(Copy, Eq, Show)
 pub enum SwitchAction {
     PrintPath,
     OpenEditor { update_tab_title: bool },
-}
-
-@derive(Eq, Show)
-pub enum SwitchOutcome {
-    PathSelected(str),
-    EditorOpened,
 }
 ```
 
