@@ -6,11 +6,11 @@ Personal developer tools written in [Blood](https://github.com/anomalyco/blood).
 
 | App | Description |
 | --- | --- |
-| [`clot`](apps/clot/) | Interactive TCP port and process killer for the terminal |
-| [`dev`](apps/dev/) | Effortless project navigation for the terminal |
-| [`llm`](apps/llm/) | Effortless LLM-assisted developer workflows for the terminal |
-| [`run`](apps/run/) | Interactive project script runner for the terminal |
-| [`sap`](apps/sap/) | Git worktree manager for the terminal |
+| [`clot`](apps/clot/) | Find and kill processes holding TCP ports |
+| [`dev`](apps/dev/) | Fuzzy project switcher and editor launcher |
+| [`llm`](apps/llm/) | Draft commits, open PRs, and ask LLMs from your shell |
+| [`run`](apps/run/) | Auto-discover and run scripts across any project stack |
+| [`sap`](apps/sap/) | Opinionated bare-repo git worktree manager |
 
 ## Install
 
