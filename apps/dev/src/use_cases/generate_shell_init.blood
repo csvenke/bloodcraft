@@ -1,7 +1,7 @@
 namespace dev
 
-/// Generates shell integration code for the requested shell.
-pub fn render_shell_init(shell: str) -> str fails { Error } {
+/// Generates shell integration code defining a safe `dc` helper for the requested shell.
+pub fn generate_shell_init(shell: str) -> str fails { Error } {
     if shell != "bash" {
         fail .UnsupportedShell { shell: shell.clone() }
     }

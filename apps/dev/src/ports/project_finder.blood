@@ -1,0 +1,5 @@
+namespace dev
+
+pub service ProjectFinder {
+    fn find_projects(roots: [str]) -> Vec<Project> fails { Error }
+}

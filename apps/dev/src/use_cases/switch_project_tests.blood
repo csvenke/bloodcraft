@@ -1,0 +1,194 @@
+namespace dev
+
+test "switch_project prints selected path without touching the editor" {
+    provide {
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let outcome = switch_project([], .PrintPath)?
+        assert outcome == .PathSelected("/repos/demo")
+        assert FinderSpy.searched_roots() == ["/repos"]
+        assert EditorSpy.calls() == EditorCalls {}
+    }
+}
+
+test "switch_project renames tab and opens editor by default" {
+    provide {
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let outcome = switch_project([], .OpenEditor { update_tab_title: true })?
+        assert outcome == .EditorOpened
+        assert EditorSpy.calls() == EditorCalls {
+            renamed_to: .Some("demo"),
+            opened_path: .Some("/repos/demo"),
+        }
+    }
+}
+
+test "switch_project skips tab rename when update_tab_title is false" {
+    provide {
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let outcome = switch_project([], .OpenEditor { update_tab_title: false })?
+        assert outcome == .EditorOpened
+        assert EditorSpy.calls() == EditorCalls {
+            renamed_to: .None,
+            opened_path: .Some("/repos/demo"),
+        }
+    }
+}
+
+test "switch_project prefers CLI roots over default settings" {
+    provide {
+        Settings.Fixed(["/default"]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let _ = switch_project(["/work", "/personal"], .PrintPath)?
+        assert FinderSpy.searched_roots() == ["/work", "/personal"]
+    }
+}
+
+test "switch_project fails with NoProjects when nothing is found" {
+    provide {
+        Settings.Fixed([]),
+        ProjectFinder.Recording([]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let res = try switch_project([], .PrintPath)
+        assert res == .Err(.NoProjects)
+    }
+}
+
+test "switch_project fails with Cancelled when picker returns None" {
+    provide {
+        Settings.Fixed([]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.Cancel,
+        WorkspaceEditor.Fake,
+    } {
+        let res = try switch_project([], .PrintPath)
+        assert res == .Err(.Cancelled)
+    }
+}
+
+test "switch_project propagates finder and editor failures" {
+    provide {
+        Settings.Fixed([]),
+        ProjectFinder.Failing(.Io { detail: "missing: /nope" }),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        let res = try switch_project(["/nope"], .PrintPath)
+        assert res == .Err(.Io { detail: "missing: /nope" })
+    }
+
+    provide {
+        Settings.Fixed([]),
+        ProjectFinder.Recording([demo_project()]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Failing(.NoEditor),
+    } {
+        let res = try switch_project([], .OpenEditor { update_tab_title: true })
+        assert res == .Err(.NoEditor)
+    }
+}
+
+priv fn demo_project() -> Project {
+    Project { name: "demo", path: "/repos/demo" }
+}
+
+@derive(Eq, Show)
+priv struct EditorCalls {
+    renamed_to: Option<str> = .None,
+    opened_path: Option<str> = .None,
+}
+
+priv service FinderSpy {
+    fn searched_roots() -> Vec<str>
+}
+
+priv service EditorSpy {
+    fn calls() -> EditorCalls
+}
+
+pub layer Settings.Fixed(move roots: Vec<str>): Settings {
+    fn default_search_roots() -> Vec<str> {
+        roots.clone()
+    }
+}
+
+pub layer ProjectFinder.Recording(move projects: Vec<Project>): ProjectFinder, FinderSpy {
+    let seen_roots: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+
+    fn find_projects(roots: [str]) -> Vec<Project> fails { Error } {
+        Shared.with_mutex(seen_roots) { mut log =>
+            log = [root.clone() for root in roots]
+        }
+        projects.clone()
+    }
+
+    fn searched_roots() -> Vec<str> {
+        Shared.with_mutex(seen_roots) { log => log.clone() }
+    }
+}
+
+priv layer ProjectFinder.Failing(move err: Error): ProjectFinder {
+    fn find_projects(_roots: [str]) -> Vec<Project> fails { Error } {
+        fail err.clone()
+    }
+}
+
+pub layer ProjectPicker.PickFirst: ProjectPicker {
+    fn pick_project(projects: [Project]) -> Option<Project> fails { Error } {
+        if projects.is_empty() {
+            .None
+        } else {
+            .Some(projects[0].clone())
+        }
+    }
+}
+
+pub layer ProjectPicker.Cancel: ProjectPicker {
+    fn pick_project(_projects: [Project]) -> Option<Project> fails { Error } {
+        .None
+    }
+}
+
+pub layer WorkspaceEditor.Fake: WorkspaceEditor, EditorSpy {
+    let state: Shared<Mutex<EditorCalls>> = Shared.new_mutex(EditorCalls {})
+
+    fn rename_tab(project_name: str) {
+        Shared.with_mutex(state) { mut rec =>
+            rec.renamed_to = .Some(project_name.clone())
+        }
+    }
+
+    fn open_editor(project_path: str) fails { Error } {
+        Shared.with_mutex(state) { mut rec =>
+            rec.opened_path = .Some(project_path.clone())
+        }
+    }
+
+    fn calls() -> EditorCalls {
+        Shared.with_mutex(state) { rec => rec.clone() }
+    }
+}
+
+priv layer WorkspaceEditor.Failing(move err: Error): WorkspaceEditor {
+    fn rename_tab(_project_name: str) {}
+
+    fn open_editor(_project_path: str) fails { Error } {
+        fail err.clone()
+    }
+}

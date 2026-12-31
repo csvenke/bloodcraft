@@ -1,0 +1,6 @@
+namespace dev
+
+pub service WorkspaceEditor {
+    fn rename_tab(project_name: str)
+    fn open_editor(project_path: str) fails { Error }
+}

@@ -1,7 +1,7 @@
 namespace dev
 
-test "render_shell_init bash defines safe dc function" {
-    let script = render_shell_init("bash")?
+test "generate_shell_init bash defines safe dc function" {
+    let script = generate_shell_init("bash")?
     assert script.contains("dc()")
     assert script.contains("if _dev_target=\"$$(command dev -p \"$$@\")\"; then")
     assert script.contains("CDPATH= cd -- \"$$_dev_target\"")
@@ -9,7 +9,7 @@ test "render_shell_init bash defines safe dc function" {
     assert script.contains("return $$?")
 }
 
-test "render_shell_init rejects unknown shell" {
-    let res: Result<str, Error> = try render_shell_init("tcsh")
+test "generate_shell_init rejects unsupported shells" {
+    let res: Result<str, Error> = try generate_shell_init("tcsh")
     assert res == .Err(.UnsupportedShell { shell: "tcsh" })
 }

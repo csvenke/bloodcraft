@@ -1,0 +1,33 @@
+namespace dev
+
+priv const DIR_ICON: str = ""
+
+pub layer ProjectPicker.Live: ProjectPicker needs {
+    terminal.HostSys,
+    terminal.TermWakeCtlSys,
+    std.os.Libc,
+    std.os.ExitCleanup,
+    std.sys.Env,
+} {
+    fn pick_project(projects: [Project]) -> Option<Project> fails { Error } {
+        let items = build_picker_items(projects)
+        let chosen = try { picker.run(items.view_of(), picker.Config { title: "Projects" })? } catch {
+            picker.Error.Io { detail } => fail .Io { detail },
+        }
+        match chosen {
+            .Some(idx) => .Some(projects[idx].clone()),
+            .None => .None,
+        }
+    }
+}
+
+priv fn build_picker_items(projects: [Project]) -> Vec<picker.Item> {
+    [
+        picker.Item {
+            label: project.name.clone(),
+            detail: project.path.clone(),
+            icon: DIR_ICON,
+        }
+        for project in projects
+    ]
+}

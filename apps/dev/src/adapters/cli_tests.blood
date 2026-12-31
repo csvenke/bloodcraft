@@ -1,0 +1,103 @@
+namespace dev
+
+test "parse_cli_command maps flags and positional paths to commands" {
+    assert parse_cli_command(["-v"])? == .PrintVersion
+    assert parse_cli_command(["--version"])? == .PrintVersion
+    assert parse_cli_command(["--shell-init", "bash"])? == .GenerateShellInit { shell: "bash" }
+
+    assert parse_cli_command([])? == .SwitchProject {
+        roots: [],
+        action: .OpenEditor { update_tab_title: true },
+    }
+    assert parse_cli_command(["-n"])? == .SwitchProject {
+        roots: [],
+        action: .OpenEditor { update_tab_title: false },
+    }
+    assert parse_cli_command(["-p", "-n", "/work", "/personal"])? == .SwitchProject {
+        roots: ["/work", "/personal"],
+        action: .PrintPath,
+    }
+    assert parse_cli_command(["--print-path", "--no-update-title"])? == .SwitchProject {
+        roots: [],
+        action: .PrintPath,
+    }
+    assert parse_cli_command(["-v", "--shell-init", "bash"])? == .PrintVersion
+    assert (try parse_cli_command(["--bogus"])).is_err()
+}
+
+test "format_error produces expected user messages" {
+    assert format_error(.NoProjects) == "no projects found"
+    assert format_error(.Cancelled) == "no project selected"
+    assert format_error(.UnsupportedShell { shell: "fish" }) == "unsupported shell: fish (supported: bash)"
+    assert format_error(.NoEditor) == "$$VISUAL or $$EDITOR is not set"
+    assert format_error(.EditorFailed { program: "nvim", detail: "exited with status 1" }) == "nvim: exited with status 1"
+    assert format_error(.Io { detail: "missing" }) == "missing"
+}
+
+test "run_shell_init_command writes bash script to stdout and errors to stderr" {
+    provide { std.sys.Stdio.Capture } {
+        let ok_code = run_shell_init_command("bash")
+        assert ok_code == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("dc()")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+
+        let err_code = run_shell_init_command("fish")
+        assert err_code == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("unsupported shell: fish")
+    }
+}
+
+test "run_cli prints version and selected path to stdout" {
+    provide {
+        std.sys.Stdio.Capture,
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([Project { name: "demo", path: "/repos/demo" }]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        assert run_cli(["-v"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        assert run_cli(["-p"], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "/repos/demo\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+
+        assert run_cli([], "9.9.9") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "run_cli reports errors on stderr and exits 1" {
+    provide {
+        std.sys.Stdio.Capture,
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([]),
+        ProjectPicker.PickFirst,
+        WorkspaceEditor.Fake,
+    } {
+        assert run_cli(["-p"], "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no projects found")
+    }
+
+    provide {
+        std.sys.Stdio.Capture,
+        Settings.Fixed(["/repos"]),
+        ProjectFinder.Recording([Project { name: "demo", path: "/repos/demo" }]),
+        ProjectPicker.Cancel,
+        WorkspaceEditor.Fake,
+    } {
+        assert run_cli(["-p"], "9.9.9") == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no project selected")
+    }
+}

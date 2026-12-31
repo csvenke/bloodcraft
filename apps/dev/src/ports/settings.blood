@@ -1,0 +1,5 @@
+namespace dev
+
+pub service Settings {
+    fn default_search_roots() -> Vec<str>
+}

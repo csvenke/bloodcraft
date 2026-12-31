@@ -1,0 +1,12 @@
+namespace dev
+
+test "build_picker_items maps projects to picker items with directory icon" {
+    let items = build_picker_items([
+        Project { name: "alpha", path: "/repos/alpha" },
+        Project { name: "beta", path: "/work/beta" },
+    ])
+    assert items == [
+        picker.Item { label: "alpha", detail: "/repos/alpha", icon: DIR_ICON },
+        picker.Item { label: "beta", detail: "/work/beta", icon: DIR_ICON },
+    ]
+}

@@ -1,0 +1,19 @@
+namespace dev
+
+@derive(Eq, Show)
+pub struct Project {
+    pub name: str,
+    pub path: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SwitchAction {
+    PrintPath,
+    OpenEditor { update_tab_title: bool },
+}
+
+@derive(Eq, Show)
+pub enum SwitchOutcome {
+    PathSelected(str),
+    EditorOpened,
+}

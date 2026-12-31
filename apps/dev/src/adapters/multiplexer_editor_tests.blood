@@ -1,0 +1,75 @@
+namespace dev
+
+test "detect_multiplexer prioritizes Zellij over Tmux over Default" {
+    assert detect_multiplexer(.Some("0"), .Some("/tmp/tmux")) == .Zellij
+    assert detect_multiplexer(.None, .Some("/tmp/tmux")) == .Tmux
+    assert detect_multiplexer(.None, .None) == .Default
+}
+
+test "select_editor prefers VISUAL over EDITOR and rejects blank values" {
+    assert select_editor(.Some("code"), .Some("nvim"))? == "code"
+    assert select_editor(.None, .Some("nvim"))? == "nvim"
+    assert select_editor(.Some("   "), .Some("hx"))? == "hx"
+
+    let res = try select_editor(.None, .None)
+    assert res == .Err(.NoEditor)
+}
+
+test "split_editor_command splits whitespace, quotes, and escaped double quotes" {
+    assert split_editor_command("nvim") == ["nvim"]
+    assert split_editor_command("code --wait") == ["code", "--wait"]
+    assert split_editor_command("  nvim  -u  NONE ") == ["nvim", "-u", "NONE"]
+    assert split_editor_command("\"/opt/my editor/bin\" --wait") == ["/opt/my editor/bin", "--wait"]
+    assert split_editor_command("nvim '+set number'") == ["nvim", "+set number"]
+    assert split_editor_command("echo \"a\\\"b\\\\c\"") == ["echo", "a\"b\\c"]
+    assert split_editor_command("   ").is_empty()
+}
+
+test "build_editor_command and build_rename_command match expected specs" {
+    assert build_editor_command(.Zellij, "nvim", "/repos/demo") == CommandSpec {
+        program: "zellij",
+        cwd: "",
+        args: ["run", "--cwd", "/repos/demo", "-c", "-i", "--", "nvim"],
+    }
+    assert build_editor_command(.Zellij, "code --wait", "/repos/demo") == CommandSpec {
+        program: "zellij",
+        cwd: "",
+        args: ["run", "--cwd", "/repos/demo", "-c", "-i", "--", "code", "--wait"],
+    }
+    assert build_editor_command(.Tmux, "nvim -u NONE", "/repos/demo") == CommandSpec {
+        program: "tmux",
+        cwd: "",
+        args: ["respawn-pane", "-k", "-c", "/repos/demo", "nvim", "-u", "NONE"],
+    }
+    assert build_editor_command(.Default, "code --wait", "/repos/demo") == CommandSpec {
+        program: "code",
+        cwd: "/repos/demo",
+        args: ["--wait", "."],
+    }
+
+    assert build_rename_command(.Zellij, "T demo") == .Some(CommandSpec {
+        program: "zellij",
+        cwd: "",
+        args: ["action", "rename-tab", "T demo"],
+    })
+    assert build_rename_command(.Tmux, "T demo") == .Some(CommandSpec {
+        program: "tmux",
+        cwd: "",
+        args: ["rename-window", "T demo"],
+    })
+    assert build_rename_command(.Default, "T demo").is_none()
+    assert format_tab_title("demo") == "${TERM_ICON} demo"
+}
+
+test "check_exit_status accepts zero and reports nonzero, signal, and unknown" {
+    check_exit_status("nvim", .Code { code: 0 })?
+
+    let nonzero = try check_exit_status("nvim", .Code { code: 2 })
+    assert nonzero == .Err(.EditorFailed { program: "nvim", detail: "exited with status 2" })
+
+    let signaled = try check_exit_status("nvim", .Signal { number: 9 })
+    assert signaled == .Err(.EditorFailed { program: "nvim", detail: "terminated by signal 9" })
+
+    let unknown = try check_exit_status("nvim", .Unknown)
+    assert unknown == .Err(.EditorFailed { program: "nvim", detail: "unknown exit status" })
+}
