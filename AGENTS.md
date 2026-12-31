@@ -31,18 +31,20 @@ docs/                    Task-specific playbooks (testing, new apps, upgrading B
 Read the relevant playbook before starting these tasks:
 
 - **Designing an app or CLI:** [`docs/architecture.md`](docs/architecture.md)
+- **Writing clean, idiomatic Blood code:** [`docs/coding-style.md`](docs/coding-style.md)
 - **Writing or refactoring tests:** [`docs/testing.md`](docs/testing.md)
 - **Scaffolding a new app:** [`docs/adding-an-app.md`](docs/adding-an-app.md)
 - **Upgrading the Blood toolchain:** [`docs/upgrading-blood.md`](docs/upgrading-blood.md)
 
 ## Architecture & coding conventions
 
-Follow the patterns established in `apps/dev/`:
+Follow the Hexagonal reference implementation in `apps/dev/`:
 
-- **Boundary DI via Blood services:** define narrow `service` interfaces for side effects (`Discovery`, `Picker`, `Terminal`, etc.) and keep core domain logic and state transitions pure.
+- **Standard Hexagonal blueprint:** organize `apps/<name>/src/` into `main.blood` (composition root only), `domain/` (pure types & errors, zero `needs`), `ports/` (one file per outbound `service`), `use_cases/` (workflows needing only domain ports), and `adapters/` (flat driving CLI + driven `*.Live` adapters), all in a single `namespace <name>`.
+- **Clean, scannable code:** order every file top-down like a newspaper article (headline first, helpers below), keep functions small at a single level of abstraction, use boring obvious names, and prefer tagged enums over boolean flag soup (see [`docs/coding-style.md`](docs/coding-style.md)).
 - **Explicit capabilities:** declare the minimum `caps` and `ffi` needed in `apps/<name>/package.blood`. Transitive dependency `grants` are approved only at the root `workspace.blood`. Avoid `allow_ffi: true` unless genuinely required.
-- **CLI entrypoints:** prefer `@derive(cli.Command)` for command-line parsing.
-- **Colocated tests & benchmarks:** place `foo_tests.blood` and `foo_bench.blood` beside `foo.blood` (see [`docs/testing.md`](docs/testing.md)).
+- **CLI entrypoints:** prefer `@derive(cli.Command)` mapped into a pure `CliCommand` enum inside `adapters/cli.blood`.
+- **Colocated tests & benchmarks:** place `foo_tests.blood` and `foo_bench.blood` beside `foo.blood`; treat test pain as an architecture smell (see [`docs/testing.md`](docs/testing.md)).
 - **Zero-warning lints:** code must pass `blood check` and `blood lint` (with `{"lexicon": true}`) with zero warnings or advices.
 - **Shared libraries (`pkg/`):** keep code inside `apps/<name>/` until a second app needs it, then promote it to `pkg/<lib>/`.
 
