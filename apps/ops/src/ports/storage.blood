@@ -21,6 +21,13 @@ pub service MissionStore {
     fn save_skill_sync(state: SkillSyncState) fails { Error }
 }
 
+priv fn require_active_mission(worktree: str) -> StoredMission needs { MissionStore } fails { Error } {
+    let .Some(found) = MissionStore.find_active_for_worktree(worktree)? else {
+        fail .NoActiveMission { worktree: normalize_dir_path(worktree) }
+    }
+    found
+}
+
 pub service Host {
     fn now_rfc3339() -> str
     fn today_utc_date() -> str

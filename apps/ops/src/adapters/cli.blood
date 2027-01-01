@@ -386,7 +386,12 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
         },
         .Task { target, action, note, findings, worktree, json } =>
             render_task_action_output(
-                record_task_action(cwd, worktree, target, action, note, move findings)?,
+                record_task_action(
+                    cwd,
+                    target,
+                    action,
+                    TaskActionOptions { worktree, note, findings },
+                )?,
                 json,
             ),
         .Brief { target, reviewer, no_memory, worktree } =>
@@ -395,11 +400,27 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Output needs {
                 notes: [],
             },
         .TreeHash { save, verify, worktree, json } =>
-            render_tree_hash_output(run_tree_hash(cwd, worktree, save, verify)?, json),
+            render_tree_hash_output(
+                run_tree_hash(
+                    cwd,
+                    TreeHashOptions {
+                        worktree,
+                        save_label: save,
+                        verify_label: verify,
+                    },
+                )?,
+                json,
+            ),
         .Abort { reason, worktree, json } =>
-            render_abort_output(abort_mission(cwd, worktree, reason)?, json),
+            render_abort_output(
+                abort_mission(cwd, AbortOptions { worktree, reason })?,
+                json,
+            ),
         .Close { status, summary, worktree, json } =>
-            render_close_output(close_mission(cwd, worktree, status, summary)?, json),
+            render_close_output(
+                close_mission(cwd, status, CloseOptions { worktree, summary_path: summary })?,
+                json,
+            ),
         .List { list: _, repo, json } =>
             render_list_output(list_missions(cwd, repo)?, json),
         .Show { slug, json } => render_show_output(show_mission(slug)?, json),

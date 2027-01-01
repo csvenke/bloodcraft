@@ -1,0 +1,16 @@
+namespace ops
+
+pub layer Picker.Fake: Picker {
+    fn pick_mission(missions: [StoredMission]) -> Option<StoredMission> fails { Error } {
+        if missions.is_empty() {
+            return .None
+        }
+        .Some(missions[0].clone())
+    }
+    fn pick_log(logs: [str]) -> Option<str> fails { Error } {
+        if logs.is_empty() {
+            return .None
+        }
+        .Some(logs[0].clone())
+    }
+}

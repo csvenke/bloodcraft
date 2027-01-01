@@ -16,3 +16,11 @@ pub service Git {
     fn stash_all(dir: str, message: str) -> Option<str> fails { Error }
     fn paths_changed_since(dir: str, rev: str, paths: [str]) -> bool fails { Error }
 }
+
+priv fn resolve_worktree_dir(cwd: str, override_wt: Option<str>) -> str needs { Git } fails { Error } {
+    let target = match override_wt {
+        .Some(wt) => wt.clone(),
+        .None => cwd.clone(),
+    }
+    normalize_dir_path(Git.toplevel(target)?)
+}
