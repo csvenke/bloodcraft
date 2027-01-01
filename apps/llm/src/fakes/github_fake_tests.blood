@@ -1,0 +1,52 @@
+namespace llm
+
+pub struct GitHubFakeConfig {
+    pub has_gh: bool = true,
+    pub pr_exists: bool = false,
+    pub edit_fails: bool = false,
+    pub create_fails: bool = false,
+    pub create_output: str = "https://github.com/example/repo/pull/123",
+    pub edited_title: Option<str> = .None,
+    pub created_title: Option<str> = .None,
+}
+
+pub service GitHubSpy {
+    fn snapshot() -> GitHubFakeConfig
+}
+
+pub layer GitHub.Fake(move initial: GitHubFakeConfig): GitHub, GitHubSpy {
+    let state: Shared<Mutex<GitHubFakeConfig>> = Shared.new_mutex(move initial)
+
+    fn has_gh_cli() -> bool {
+        Shared.with_mutex(state) { s => s.has_gh }
+    }
+
+    fn pr_exists() -> bool {
+        Shared.with_mutex(state) { s => s.pr_exists }
+    }
+
+    fn pr_edit(title: str, _body: str) fails { Error } {
+        let fails = Shared.with_mutex(state) { mut s =>
+            s.edited_title = .Some(title.clone())
+            s.edit_fails
+        }
+        if fails {
+            fail .CommandFailed { command: "gh pr edit", detail: "edit failed" }
+        }
+    }
+
+    fn pr_create(title: str, _body: str) -> str fails { Error } {
+        let (fails, out) = Shared.with_mutex(state) { mut s =>
+            s.created_title = .Some(title.clone())
+            (s.create_fails, s.create_output.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "gh pr create", detail: "create failed" }
+        }
+        out
+    }
+
+    fn snapshot() -> GitHubFakeConfig {
+        Shared.with_mutex(state) { s => s.clone() }
+    }
+}

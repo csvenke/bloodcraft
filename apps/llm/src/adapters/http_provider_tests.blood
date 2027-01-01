@@ -36,6 +36,28 @@ test "resolve_provider_config ignores empty env values" {
     }
 }
 
+test "Provider.Live defers missing API key error until complete is called" {
+    let missing: Result<ProviderConfig, Error> = provide { std.sys.Env.Empty } {
+        try resolve_provider_config()
+    }
+    provide { http.Client.Stub(.empty()), Provider.Live(move missing) } {
+        assert (try Provider.complete("", "hello")) == .Err(.NoApiKey)
+    }
+
+    let env = std.sys.EnvMap.from([("OPENROUTER_API_KEY", "test-key")])?
+    let configured: Result<ProviderConfig, Error> = provide { std.sys.Env.Fixed(move env) } {
+        try resolve_provider_config()
+    }
+    provide { http.Client.Stub(.empty()), Provider.Live(move configured) } {
+        http.ClientStubCtrl.on_post(
+            "/api/v1/chat/completions",
+            200,
+            r#"{"choices":[{"message":{"content":"Use rg."}}]}"#,
+        )
+        assert Provider.complete("", "how to grep?")? == "Use rg."
+    }
+}
+
 test "build_openai_messages and truncate_error_body handle edge cases" {
     assert build_openai_messages("", "hello") == [Message { role: "user", content: "hello" }]
     assert build_openai_messages("be concise", "hello") == [

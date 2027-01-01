@@ -1,0 +1,35 @@
+namespace llm
+
+@derive(Eq, Show)
+pub struct RecordedPrompt {
+    pub system: str = "",
+    pub user_msg: str = "",
+}
+
+pub service ProviderSpy {
+    fn last_call() -> RecordedPrompt
+}
+
+pub struct ProviderFakeConfig {
+    pub reply: str = "",
+    pub fail_with: Option<Error> = .None,
+}
+
+pub layer Provider.Fake(move cfg: ProviderFakeConfig): Provider, ProviderSpy {
+    let state: Shared<Mutex<RecordedPrompt>> = Shared.new_mutex(RecordedPrompt {})
+
+    fn complete(system: str, user_msg: str) -> str fails { Error } {
+        Shared.with_mutex(state) { mut rec =>
+            rec.system = system.clone()
+            rec.user_msg = user_msg.clone()
+        }
+        if cfg.fail_with is .Some(err) {
+            fail err.clone()
+        }
+        cfg.reply.clone()
+    }
+
+    fn last_call() -> RecordedPrompt {
+        Shared.with_mutex(state) { rec => rec.clone() }
+    }
+}

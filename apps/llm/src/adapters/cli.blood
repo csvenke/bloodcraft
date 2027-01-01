@@ -1,11 +1,9 @@
 namespace llm
 
-/// Driving CLI adapter: parses subcommands, wires provider config/spinner, and renders output to stdio.
-pub fn run_cli(args: [str], version: str, spinner: bool) -> u8 needs {
+/// Driving CLI adapter: parses subcommands, dispatches to use cases, and renders output to stdio.
+pub fn run_cli(args: [str], version: str) -> u8 needs {
     std.sys.Stdio,
-    std.sys.Env,
-    http.Client,
-    std.tasks.Tasks,
+    Provider,
     Git,
     GitHub,
 } {
@@ -16,7 +14,7 @@ pub fn run_cli(args: [str], version: str, spinner: bool) -> u8 needs {
     match move command {
         .PrintVersion => write_stdout_line(version),
         .ShowHelp => write_short_help(),
-        .RunLlm(llm_cmd) => run_llm_command(move llm_cmd, spinner),
+        .RunLlm(llm_cmd) => run_llm_command(move llm_cmd),
     }
 }
 
@@ -34,29 +32,13 @@ priv enum CliCommand {
     RunLlm(LlmCommand),
 }
 
-priv fn run_llm_command(move cmd: LlmCommand, spinner: bool) -> u8 needs {
+priv fn run_llm_command(move cmd: LlmCommand) -> u8 needs {
     std.sys.Stdio,
-    std.sys.Env,
-    http.Client,
-    std.tasks.Tasks,
+    Provider,
     Git,
     GitHub,
 } {
-    let config = try { resolve_provider_config()? } catch {
-        err => return report_error(err),
-    }
-
-    let output = try {
-        provide { Provider.Live(move config) } {
-            if spinner {
-                provide { Provider.WithSpinner } {
-                    dispatch_llm_command(move cmd)?
-                }
-            } else {
-                dispatch_llm_command(move cmd)?
-            }
-        }
-    } catch {
+    let output = try { dispatch_llm_command(move cmd)? } catch {
         err => return report_error(err),
     }
 

@@ -9,9 +9,13 @@ priv const MAX_ERROR_BODY_BYTES: u64 = 500
 priv const ANTHROPIC_MAX_TOKENS: u64 = 4096
 priv const ANTHROPIC_VERSION: str = "2023-06-01"
 
-pub layer Provider.Live(move config: ProviderConfig): Provider needs { http.Client } {
+pub layer Provider.Live(move config: Result<ProviderConfig, Error>): Provider needs { http.Client } {
     fn complete(system: str, user_msg: str) -> str fails { Error } {
-        complete_with_config(config, system, user_msg)?
+        let cfg = match config {
+            .Ok(c) => c,
+            .Err(err) => fail err.clone(),
+        }
+        complete_with_config(cfg, system, user_msg)?
     }
 }
 

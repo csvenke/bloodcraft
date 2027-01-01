@@ -1,7 +1,7 @@
 namespace llm
 
 test "GitHub.Live formats --title= and --body= safely and checks gh availability" {
-    let ok_proc = FakeProcState {
+    let ok_proc = ProcessFakeConfig {
         next_output: std.sys.Output {
             status: .Code { code: 0 },
             stdout: "https://github.com/o/r/pull/1\n",
@@ -14,7 +14,7 @@ test "GitHub.Live formats --title= and --body= safely and checks gh availability
         assert ProcessSpy.last_args() == ["pr", "create", "--title=-leading-dash", "--body=-body"]
     }
 
-    let missing_exit = FakeProcState {
+    let missing_exit = ProcessFakeConfig {
         next_output: std.sys.Output {
             status: .Code { code: 127 },
             stdout: "",
@@ -25,7 +25,7 @@ test "GitHub.Live formats --title= and --body= safely and checks gh availability
         assert !GitHub.has_gh_cli()
     }
 
-    provide { FakeProcess(FakeProcState { fail_io: true }), GitHub.Live } {
+    provide { FakeProcess(ProcessFakeConfig { fail_io: true }), GitHub.Live } {
         assert !GitHub.has_gh_cli()
     }
 }

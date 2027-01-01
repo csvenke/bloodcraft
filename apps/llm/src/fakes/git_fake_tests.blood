@@ -1,0 +1,111 @@
+namespace llm
+
+pub struct GitFakeConfig {
+    pub staged_diff: str = "",
+    pub rev_diff: str = "",
+    pub branch: str = "feature/test",
+    pub default_branch: str = "origin/main",
+    pub default_branch_fails: bool = false,
+    pub accepted_base: str = "",
+    pub merge_base: str = "abc123",
+    pub merge_base_fails: bool = false,
+    pub diff_range: str = "diff content",
+    pub has_parent: bool = false,
+    pub has_upstream: bool = true,
+    pub upstream_fails: bool = false,
+    pub push_fails: bool = false,
+    pub fail_commit: bool = false,
+    pub committed_msg: Option<str> = .None,
+    pub committed_mode: Option<CommitMode> = .None,
+    pub used_revision: Option<str> = .None,
+    pub pushed_branch: Option<str> = .None,
+}
+
+pub service GitSpy {
+    fn snapshot() -> GitFakeConfig
+}
+
+pub layer Git.Fake(move initial: GitFakeConfig): Git, GitSpy {
+    let state: Shared<Mutex<GitFakeConfig>> = Shared.new_mutex(move initial)
+
+    fn staged_diff() -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.staged_diff.clone() }
+    }
+
+    fn diff_from_revision(revision: str) -> str fails { Error } {
+        Shared.with_mutex(state) { mut s =>
+            s.used_revision = .Some(revision.clone())
+            s.rev_diff.clone()
+        }
+    }
+
+    fn current_branch() -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.branch.clone() }
+    }
+
+    fn default_branch() -> str fails { Error } {
+        let (fails, val) = Shared.with_mutex(state) { s =>
+            (s.default_branch_fails, s.default_branch.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "git rev-parse", detail: "no default" }
+        }
+        val
+    }
+
+    fn merge_base(base: str, _head: str) -> str fails { Error } {
+        let (fails, accepted, mb) = Shared.with_mutex(state) { s =>
+            (s.merge_base_fails, s.accepted_base.clone(), s.merge_base.clone())
+        }
+        if fails {
+            fail .CommandFailed { command: "git merge-base", detail: "no merge base" }
+        }
+        if !accepted.is_empty() && base != accepted {
+            fail .CommandFailed { command: "git merge-base", detail: "not ${accepted}" }
+        }
+        mb
+    }
+
+    fn diff_range(_from: str, _to: str) -> str fails { Error } {
+        Shared.with_mutex(state) { s => s.diff_range.clone() }
+    }
+
+    fn has_parent_commit() -> bool {
+        Shared.with_mutex(state) { s => s.has_parent }
+    }
+
+    fn has_upstream(_branch: str) -> bool fails { Error } {
+        let (fails, has_up) = Shared.with_mutex(state) { s =>
+            (s.upstream_fails, s.has_upstream)
+        }
+        if fails {
+            fail .CommandFailed { command: "git for-each-ref", detail: "failed" }
+        }
+        has_up
+    }
+
+    fn push_with_upstream(branch: str) fails { Error } {
+        let fails = Shared.with_mutex(state) { mut s =>
+            s.pushed_branch = .Some(branch.clone())
+            s.push_fails
+        }
+        if fails {
+            fail .CommandFailed { command: "git push", detail: "permission denied" }
+        }
+    }
+
+    fn commit(msg: str, mode: CommitMode) fails { Error } {
+        let should_fail = Shared.with_mutex(state) { mut s =>
+            s.committed_msg = .Some(msg.clone())
+            s.committed_mode = .Some(mode)
+            s.fail_commit
+        }
+        if should_fail {
+            fail .CommandFailed { command: "git commit", detail: "commit failed" }
+        }
+    }
+
+    fn snapshot() -> GitFakeConfig {
+        Shared.with_mutex(state) { s => s.clone() }
+    }
+}
