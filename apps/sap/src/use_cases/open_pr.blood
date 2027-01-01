@@ -2,7 +2,7 @@ namespace sap
 
 @derive(Copy, Eq)
 pub struct PrOptions {
-    pub no_hooks: bool = false,
+    pub run_hooks: bool = true,
     pub verbosity: CommandVerbosity = .Interactive,
 }
 
@@ -38,7 +38,7 @@ pub fn open_pr(
         AddOptions {
             existing: true,
             fetch: true,
-            no_hooks: options.no_hooks,
+            run_hooks: options.run_hooks,
             verbosity: options.verbosity,
         },
     )?

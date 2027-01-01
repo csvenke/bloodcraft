@@ -69,10 +69,10 @@ test "run_cli prints version, writes SAP_CD_FILE, renders JSON/text, and reports
         std.sys.Env.Fixed(move env),
         std.sys.Stdio.Capture,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockGitHub([]),
-        MockTools(false, false),
-        MockPicker(.None),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        GitHub.Fake([]),
+        Tools.Fake(ToolsFakeConfig {}),
+        Picker.Fake(.None),
     } {
         assert run_cli(["-v"], "/repos/app.git/main", "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"

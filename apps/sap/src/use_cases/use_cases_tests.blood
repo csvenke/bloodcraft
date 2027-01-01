@@ -5,8 +5,8 @@ test "init_repo creates repo layout, handles slashed branch, and rejects non-emp
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/work/demo/.git", [], "master", true, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { common_dir: "/work/demo/.git", default_branch: "master" }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         let out = init_repo("/work", "demo", "release/v1", InitRepoOptions { verbosity: .Quiet })?
         assert out == .PathReady {
@@ -25,8 +25,8 @@ test "clone_repo derives dir from url and rejects option-like url" {
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/work/bloodworks.git/.git", [], "main", true, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { common_dir: "/work/bloodworks.git/.git" }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         assert (try clone_repo("/work", "--upload-pack=evil", .None, InitRepoOptions {})) is .Err(.InvalidArgument)
 
@@ -34,7 +34,7 @@ test "clone_repo derives dir from url and rejects option-like url" {
             "/work",
             "git@github.com:csvenke/bloodworks.git",
             .None,
-            InitRepoOptions { no_nix: true, verbosity: .Quiet },
+            InitRepoOptions { setup_nix: false, verbosity: .Quiet },
         )?
         assert out == .PathReady {
             path: "/work/bloodworks.git/main",
@@ -48,8 +48,8 @@ test "add_worktree copies shared files and rejects traversal, reserved names, an
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockTools(false, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Tools.Fake(ToolsFakeConfig { has_direnv: true }),
     } {
         std.sys.Fs.make_dir_all("/repos/app.git/.shared")?
         std.sys.write_text("/repos/app.git/.shared/.envrc", "use flake\n")?
@@ -72,8 +72,8 @@ test "add_worktree supports detached worktrees with random collision-free names 
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         let first = add_worktree("/repos/app.git/main", .None, AddOptions { detach: true, verbosity: .Quiet })?
         let .PathReady { path: first_path, .. } = first else {
@@ -101,8 +101,8 @@ test "add_worktree --move stashes from current worktree, applies to new worktree
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         assert (try add_worktree("/repos/app.git/main", .Some("feat"), AddOptions { existing: true, move_changes: true })) is .Err(.InvalidArgument)
         assert (try add_worktree("/repos/app.git", .Some("feat"), AddOptions { move_changes: true })) is .Err(.InvalidArgument)
@@ -113,8 +113,8 @@ test "add_worktree --move stashes from current worktree, applies to new worktree
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees(), main_clean: false }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         let out = add_worktree("/repos/app.git/main", .Some("moved-work"), AddOptions { move_changes: true, verbosity: .Quiet })?
         assert out == .PathReady {
@@ -135,8 +135,8 @@ test "add_worktree --existing dash-joins slashed remote branches, tracks remotes
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockTools(false, false),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Tools.Fake(ToolsFakeConfig {}),
     } {
         let remote_out = add_worktree("/repos/app.git/main", .Some("feature/review-pr"), AddOptions { existing: true, verbosity: .Quiet })?
         assert remote_out == .PathReady { path: "/repos/app.git/feature-review-pr", notes: [] }
@@ -163,7 +163,7 @@ test "create_branch creates branch inside worktree and refuses bare root or bad 
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
     } {
         assert (try create_branch("/repos/app.git", "feature/new")) is .Err(.InvalidArgument)
         assert (try create_branch("/repos/app.git/login", "--bad")) is .Err(.InvalidArgument)
@@ -178,7 +178,7 @@ test "list_branches returns unchecked-out local and remote branches" {
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
     } {
         assert list_branches("/repos/app.git/main", false)?
             == .BranchesListed(BranchList { local: ["feature/draft"], remote: ["feature/review-pr"] })
@@ -192,8 +192,8 @@ test "switch_worktree matches by query or uses picker" {
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockPicker(.Some(2)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Picker.Fake(.Some(2)),
     } {
         assert switch_worktree("/repos/app.git/main", .Some("login"))?
             == .PathReady { path: "/repos/app.git/login", notes: [] }
@@ -208,8 +208,8 @@ test "remove_worktree refuses current, locked, or dirty worktrees and deletes br
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockPicker(.Some(0)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        Picker.Fake(.Some(0)),
     } {
         assert (try remove_worktree("/repos/app.git/login/src", .Some("login"), RemoveOptions { force: true })) is .Err(.CurrentWorktree)
         assert (try remove_worktree("/repos/app.git/login", .Some("main"), RemoveOptions {})) is .Err(.LockedWorktree)
@@ -225,8 +225,8 @@ test "remove_worktree refuses current, locked, or dirty worktrees and deletes br
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
-        MockPicker(.None),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees(), main_clean: false }),
+        Picker.Fake(.None),
     } {
         assert (try remove_worktree("/repos/app.git/main", .Some("login"), RemoveOptions {})) is .Err(.DirtyWorktree)
         assert remove_worktree("/repos/app.git/main", .Some("login"), RemoveOptions { force: true })?
@@ -241,7 +241,7 @@ test "prune_worktrees skips locked prunable worktrees and supports dry_run and k
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
     } {
         assert prune_worktrees("/repos/app.git/main", PruneOptions { dry_run: true })?
             == .NotesOnly([
@@ -259,7 +259,7 @@ test "sync_worktree refuses bare root, nix worktree, dirty main, and works in st
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
     } {
         assert (try sync_worktree("/repos/app.git")) is .Err(.InvalidArgument)
         assert (try sync_worktree("/repos/app.git/nix")) is .Err(.InvalidArgument)
@@ -272,7 +272,7 @@ test "sync_worktree refuses bare root, nix worktree, dirty main, and works in st
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", false, true),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees(), main_clean: false }),
     } {
         assert (try sync_worktree("/repos/app.git/login")) is .Err(.DirtyWorktree)
     }
@@ -288,7 +288,7 @@ test "sync_worktree refuses bare root, nix worktree, dirty main, and works in st
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/work/normal-repo/.git", standard_wt, "main", true, true),
+        Git.Fake(GitFakeConfig { common_dir: "/work/normal-repo/.git", worktrees: standard_wt }),
     } {
         assert sync_worktree("/work/normal-repo/src")? == .NotesOnly([.RebasedOnto { branch: "main" }])
     }
@@ -297,7 +297,7 @@ test "sync_worktree refuses bare root, nix worktree, dirty main, and works in st
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("", [], "main", true, true),
+        Git.Fake(GitFakeConfig { common_dir: "" }),
     } {
         assert (try sync_worktree("/tmp")) is .Err(.NotInRepo)
     }
@@ -308,14 +308,14 @@ test "migrate_repo, resolve_root, and list_worktrees produce expected outcomes" 
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, false),
-        MockTools(true, false),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees(), has_remote_fetch: false }),
+        Tools.Fake(ToolsFakeConfig { has_nix: true }),
     } {
         std.sys.Fs.make_dir_all("/repos/app.git/.git")?
         std.sys.write_text("/repos/app.git/.git/HEAD", "ref: refs/heads/main\n")?
         std.sys.Fs.make_dir_all("/repos/app.git/nix")?
 
-        assert migrate_repo("/repos/app.git", false)? == .NotesOnly([
+        assert migrate_repo("/repos/app.git", true)? == .NotesOnly([
             .FixedRemoteFetch,
             .CreatedHookSample,
             .UpdatedNixFlake,
@@ -358,126 +358,4 @@ priv fn sample_worktrees() -> Vec<Worktree> {
             bare: false, detached: false, locked: true, lock_reason: .Some("external disk"), prunable: true, prunable_reason: .Some("missing"),
         },
     ]
-}
-
-priv service GitSpy {
-    fn events() -> Vec<str>
-}
-
-pub layer MockGit(
-    common: str,
-    wts: Vec<Worktree>,
-    default_branch: str,
-    main_clean: bool,
-    has_fetch: bool,
-): Git, GitSpy needs { std.sys.Fs } {
-    let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
-
-    fn common_dir(_cwd: str) -> str fails { Error } {
-        if common.is_empty() {
-            fail .NotInRepo
-        }
-        common.clone()
-    }
-    fn is_bare_repo(_dir: str) -> bool { true }
-    fn list_worktrees(_dir: str) -> Vec<Worktree> fails { Error } { wts.clone() }
-    fn list_local_branches(_dir: str) -> Vec<str> fails { Error } {
-        ["main", "feature/login", "feature/draft"]
-    }
-    fn list_remote_branches(_dir: str) -> Vec<str> fails { Error } {
-        ["main", "feature/draft", "feature/review-pr"]
-    }
-    fn ref_exists(_dir: str, ref_name: str) -> bool {
-        ref_name == "refs/heads/feature/draft" || ref_name == "refs/remotes/origin/feature/review-pr"
-    }
-    fn main_branch(_dir: str) -> str fails { Error } { default_branch.clone() }
-    fn init_bare(_dir: str, _branch: str) fails { Error } {}
-    fn clone_bare(_url: str, _dir: str, _quiet: bool) fails { Error } {}
-    fn fetch_origin(_dir: str, _quiet: bool) fails { Error } {}
-    fn has_remote_fetch(_dir: str) -> bool { has_fetch }
-    fn set_remote_fetch(_dir: str) fails { Error } {}
-    fn has_tracked_file(_dir: str, spec: str) -> bool { spec == "HEAD:flake.lock" }
-    fn worktree_add_orphan_locked(_dir: str, path: str, _branch: str) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
-        }
-    }
-    fn worktree_add_locked(_dir: str, path: str, _branch: str) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
-        }
-    }
-    fn worktree_add(_dir: str, path: str, _branch: str, _existing: bool, _from_ref: Option<str>, quiet: bool) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
-        }
-        let mode = if quiet { "quiet" } else { "interactive" }
-        Shared.with_mutex(log) { mut ev => ev.push("add:${mode}:${path}") }
-    }
-    fn worktree_add_detached(_dir: str, path: str, _from_ref: Option<str>, quiet: bool) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
-        }
-        let mode = if quiet { "quiet" } else { "interactive" }
-        Shared.with_mutex(log) { mut ev => ev.push("detached:${mode}:${path}") }
-    }
-    fn worktree_add_track(_dir: str, path: str, _branch: str, _remote_ref: str, quiet: bool) fails { Error } {
-        try { std.sys.Fs.make_dir_all(path)? } catch {
-            err => fail .Io { detail: "${err.kind}: ${err.path}" },
-        }
-        let mode = if quiet { "quiet" } else { "interactive" }
-        Shared.with_mutex(log) { mut ev => ev.push("track:${mode}:${path}") }
-    }
-    fn switch_new_branch(_dir: str, _branch: str) fails { Error } {}
-    fn stash_push(dir: str, _message: str) fails { Error } {
-        Shared.with_mutex(log) { mut ev => ev.push("stash_push:${dir}") }
-    }
-    fn stash_apply(dir: str, _stash_ref: str) fails { Error } {
-        Shared.with_mutex(log) { mut ev => ev.push("stash_apply:${dir}") }
-    }
-    fn stash_drop(dir: str, _stash_ref: str) fails { Error } {
-        Shared.with_mutex(log) { mut ev => ev.push("stash_drop:${dir}") }
-    }
-    fn worktree_remove(_dir: str, _path: str, _force: bool) fails { Error } {}
-    fn worktree_prune(_dir: str) fails { Error } {}
-    fn delete_branch(_dir: str, _branch: str, _force: bool) fails { Error } {}
-    fn set_upstream(_dir: str, _branch: str) fails { Error } {}
-    fn add_file(_dir: str, _file: str) fails { Error } {}
-    fn add_and_commit(_dir: str, _message: str) fails { Error } {}
-    fn checkout_file(_dir: str, _file: str) fails { Error } {}
-    fn is_clean(_dir: str) -> bool fails { Error } { main_clean }
-    fn merge_ff_only(_dir: str, _target: str) fails { Error } {}
-    fn rebase(_dir: str, _target: str) fails { Error } {}
-    fn events() -> Vec<str> {
-        Shared.with_mutex(log) { ev => ev.clone() }
-    }
-}
-
-pub layer MockTools(has_nix: bool, has_direnv: bool): Tools {
-    fn has_tool(name: str) -> bool {
-        if name == "nix" { return has_nix }
-        if name == "direnv" { return has_direnv }
-        false
-    }
-    fn direnv_allow(_dir: str) fails { Error } {}
-    fn nix_flake_lock(_dir: str) fails { Error } {}
-    fn nix_flake_update(_dir: str) fails { Error } {}
-    fn is_executable(_path: str) -> bool { false }
-    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool, _quiet: bool) fails { Error } {}
-}
-
-pub layer MockPicker(index: Option<u64>): Picker {
-    fn pick(_title: str, worktrees: [Worktree], _current_dir: str) -> Option<Worktree> fails { Error } {
-        match index {
-            .Some(i) if i < worktrees.len() => .Some(worktrees[i].clone()),
-            _ => .None,
-        }
-    }
-
-    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error } {
-        match index {
-            .Some(i) if i < prs.len() => .Some(prs[i].clone()),
-            _ => .None,
-        }
-    }
 }

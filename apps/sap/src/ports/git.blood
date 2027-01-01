@@ -47,3 +47,15 @@ pub service Git {
     fn merge_ff_only(dir: str, target: str) fails { Error }
     fn rebase(dir: str, target: str) fails { Error }
 }
+
+/// Resolves the sap bare worktree container base directory (the parent of `.git`) from `cwd`.
+pub fn resolve_repo_base(cwd: str) -> str needs { Git } fails { Error } {
+    let common = Git.common_dir(cwd)?
+    let leaf = std.path.file_name(common) ?? ""
+    if leaf != ".git" || !Git.is_bare_repo(common) {
+        fail .NotWorktreeRoot { path: common }
+    }
+    try { std.path.parent(common)? } catch {
+        NotFound => fail .NotInRepo,
+    }
+}

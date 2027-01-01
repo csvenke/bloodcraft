@@ -46,25 +46,13 @@ pub const FLAKE_TEMPLATE: str = """
 }
 """
 
-/// Resolves the sap bare worktree container base directory (the parent of `.git`) from `cwd`.
-pub fn resolve_repo_base(cwd: str) -> str needs { Git } fails { Error } {
-    let common = Git.common_dir(cwd)?
-    let leaf = std.path.file_name(common) ?? ""
-    if leaf != ".git" || !Git.is_bare_repo(common) {
-        fail .NotWorktreeRoot { path: common }
-    }
-    try { std.path.parent(common)? } catch {
-        NotFound => fail .NotInRepo,
-    }
-}
-
 /// Initializes `.shared/`, `.hooks/` sample, and optional locked orphan `nix` worktree.
-pub fn setup_repo(repo_base: str, no_nix: bool) needs { Workspace, Git, Tools } fails { Error } {
+pub fn setup_repo(repo_base: str, setup_nix: bool) needs { Workspace, Git, Tools } fails { Error } {
     let shared_dir = std.path.join(repo_base, ".shared")
     Workspace.make_dir_all(shared_dir)?
     let _ = write_hook_sample(repo_base)?
 
-    if !no_nix && Tools.has_tool("nix") {
+    if setup_nix && Tools.has_tool("nix") {
         setup_nix_worktree(repo_base, shared_dir)?
     }
 }

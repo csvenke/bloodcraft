@@ -1,0 +1,100 @@
+namespace sap
+
+pub service GitSpy {
+    fn events() -> Vec<str>
+}
+
+pub struct GitFakeConfig {
+    pub common_dir: str = "/repos/app.git/.git",
+    pub bare: bool = true,
+    pub worktrees: Vec<Worktree> = [],
+    pub default_branch: str = "main",
+    pub main_clean: bool = true,
+    pub has_remote_fetch: bool = true,
+    pub has_tracked_envrc: bool = false,
+}
+
+pub layer Git.Fake(move cfg: GitFakeConfig): Git, GitSpy needs { std.sys.Fs } {
+    let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+
+    fn common_dir(_cwd: str) -> str fails { Error } {
+        if cfg.common_dir.is_empty() {
+            fail .NotInRepo
+        }
+        cfg.common_dir.clone()
+    }
+    fn is_bare_repo(_dir: str) -> bool { cfg.bare }
+    fn list_worktrees(_dir: str) -> Vec<Worktree> fails { Error } { cfg.worktrees.clone() }
+    fn list_local_branches(_dir: str) -> Vec<str> fails { Error } {
+        ["main", "feature/login", "feature/draft"]
+    }
+    fn list_remote_branches(_dir: str) -> Vec<str> fails { Error } {
+        ["main", "feature/draft", "feature/review-pr"]
+    }
+    fn ref_exists(_dir: str, ref_name: str) -> bool {
+        ref_name == "refs/heads/feature/draft" || ref_name == "refs/remotes/origin/feature/review-pr"
+    }
+    fn main_branch(_dir: str) -> str fails { Error } { cfg.default_branch.clone() }
+    fn init_bare(_dir: str, _branch: str) fails { Error } {}
+    fn clone_bare(_url: str, _dir: str, _quiet: bool) fails { Error } {}
+    fn fetch_origin(_dir: str, _quiet: bool) fails { Error } {}
+    fn has_remote_fetch(_dir: str) -> bool { cfg.has_remote_fetch }
+    fn set_remote_fetch(_dir: str) fails { Error } {}
+    fn has_tracked_file(_dir: str, spec: str) -> bool {
+        spec == "HEAD:flake.lock" || (cfg.has_tracked_envrc && spec == "HEAD:.envrc")
+    }
+    fn worktree_add_orphan_locked(_dir: str, path: str, _branch: str) fails { Error } {
+        try { std.sys.Fs.make_dir_all(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn worktree_add_locked(_dir: str, path: str, _branch: str) fails { Error } {
+        try { std.sys.Fs.make_dir_all(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+    }
+    fn worktree_add(_dir: str, path: str, _branch: str, _existing: bool, _from_ref: Option<str>, quiet: bool) fails { Error } {
+        try { std.sys.Fs.make_dir_all(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+        let mode = if quiet { "quiet" } else { "interactive" }
+        Shared.with_mutex(log) { mut ev => ev.push("add:${mode}:${path}") }
+    }
+    fn worktree_add_detached(_dir: str, path: str, _from_ref: Option<str>, quiet: bool) fails { Error } {
+        try { std.sys.Fs.make_dir_all(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+        let mode = if quiet { "quiet" } else { "interactive" }
+        Shared.with_mutex(log) { mut ev => ev.push("detached:${mode}:${path}") }
+    }
+    fn worktree_add_track(_dir: str, path: str, _branch: str, _remote_ref: str, quiet: bool) fails { Error } {
+        try { std.sys.Fs.make_dir_all(path)? } catch {
+            err => fail .Io { detail: "${err.kind}: ${err.path}" },
+        }
+        let mode = if quiet { "quiet" } else { "interactive" }
+        Shared.with_mutex(log) { mut ev => ev.push("track:${mode}:${path}") }
+    }
+    fn switch_new_branch(_dir: str, _branch: str) fails { Error } {}
+    fn stash_push(dir: str, _message: str) fails { Error } {
+        Shared.with_mutex(log) { mut ev => ev.push("stash_push:${dir}") }
+    }
+    fn stash_apply(dir: str, _stash_ref: str) fails { Error } {
+        Shared.with_mutex(log) { mut ev => ev.push("stash_apply:${dir}") }
+    }
+    fn stash_drop(dir: str, _stash_ref: str) fails { Error } {
+        Shared.with_mutex(log) { mut ev => ev.push("stash_drop:${dir}") }
+    }
+    fn worktree_remove(_dir: str, _path: str, _force: bool) fails { Error } {}
+    fn worktree_prune(_dir: str) fails { Error } {}
+    fn delete_branch(_dir: str, _branch: str, _force: bool) fails { Error } {}
+    fn set_upstream(_dir: str, _branch: str) fails { Error } {}
+    fn add_file(_dir: str, _file: str) fails { Error } {}
+    fn add_and_commit(_dir: str, _message: str) fails { Error } {}
+    fn checkout_file(_dir: str, _file: str) fails { Error } {}
+    fn is_clean(_dir: str) -> bool fails { Error } { cfg.main_clean }
+    fn merge_ff_only(_dir: str, _target: str) fails { Error } {}
+    fn rebase(_dir: str, _target: str) fails { Error } {}
+    fn events() -> Vec<str> {
+        Shared.with_mutex(log) { ev => ev.clone() }
+    }
+}

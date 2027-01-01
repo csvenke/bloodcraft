@@ -63,12 +63,12 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Outcome needs {
         .Default { .. } => .NotesOnly([]),
         .Init { name, branch, no_nix, print_path } =>
             init_repo(cwd, name, branch, InitRepoOptions {
-                no_nix,
+                setup_nix: !no_nix,
                 verbosity: if print_path { .Quiet } else { .Interactive },
             })?,
         .Clone { url, dir, no_nix, print_path } =>
             clone_repo(cwd, url, dir, InitRepoOptions {
-                no_nix,
+                setup_nix: !no_nix,
                 verbosity: if print_path { .Quiet } else { .Interactive },
             })?,
         .Add { name, branch_type, branch, from, existing, detach, move_changes, fetch, no_hooks, print_path } =>
@@ -80,7 +80,7 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Outcome needs {
                 detach,
                 move_changes,
                 fetch,
-                no_hooks,
+                run_hooks: !no_hooks,
                 verbosity: if print_path { .Quiet } else { .Interactive },
             })?,
         .Branch { name } => create_branch(cwd, name)?,
@@ -91,13 +91,13 @@ priv fn dispatch(move cmd: Cli, cwd: str) -> Outcome needs {
             remove_worktree(cwd, name, RemoveOptions { force, delete_branch })?,
         .Pr { number, no_hooks, print_path } =>
             open_pr(cwd, number, PrOptions {
-                no_hooks,
+                run_hooks: !no_hooks,
                 verbosity: if print_path { .Quiet } else { .Interactive },
             })?,
         .Prune { dry_run, keep_branches, force } =>
             prune_worktrees(cwd, PruneOptions { dry_run, keep_branches, force })?,
         .Sync => sync_worktree(cwd)?,
-        .Migrate { no_nix } => migrate_repo(cwd, no_nix)?,
+        .Migrate { no_nix } => migrate_repo(cwd, !no_nix)?,
         .Root { name_only } => resolve_root(cwd, name_only)?,
         .ShellInit { shell, aliases } => generate_shell_init(shell, aliases)?,
     }

@@ -1,0 +1,19 @@
+namespace sap
+
+test "Workspace.Live copies nested files and replaces broken symlinks" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, Workspace.Live } {
+        std.sys.Fs.make_dir_all("/repo/.shared/nested/deep")?
+        std.sys.write_text("/repo/.shared/.envrc", "use flake \"../nix\"\n")?
+        std.sys.write_text("/repo/.shared/nested/deep/config.toml", "ok = true\n")?
+        std.sys.Fs.symlink("../target", "/repo/.shared/link")?
+
+        std.sys.Fs.make_dir_all("/repo/feat")?
+        std.sys.Fs.symlink("/nonexistent/broken", "/repo/feat/link")?
+
+        Workspace.copy_dir_recursive("/repo/.shared", "/repo/feat")?
+
+        assert std.sys.Fs.read_text("/repo/feat/.envrc")? == "use flake \"../nix\"\n"
+        assert std.sys.Fs.read_text("/repo/feat/nested/deep/config.toml")? == "ok = true\n"
+        assert std.sys.Fs.read_link("/repo/feat/link")? == "../target"
+    }
+}
