@@ -53,7 +53,7 @@ pub layer Git.Fake(move cfg: GitFakeConfig): Git, GitSpy needs { std.sys.Fs } {
             err => fail .Io { detail: "${err.kind}: ${err.path}" },
         }
     }
-    fn worktree_add(_dir: str, path: str, _branch: str, _existing: bool, _from_ref: Option<str>, quiet: bool) fails { Error } {
+    fn worktree_add(_dir: str, path: str, _branch: str, _mode: WorktreeBranchMode, quiet: bool) fails { Error } {
         try { std.sys.Fs.make_dir_all(path)? } catch {
             err => fail .Io { detail: "${err.kind}: ${err.path}" },
         }

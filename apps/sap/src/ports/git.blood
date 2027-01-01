@@ -1,5 +1,11 @@
 namespace sap
 
+@derive(Eq, Show)
+pub enum WorktreeBranchMode {
+    Create { from_ref: Option<str> = .None },
+    Existing,
+}
+
 pub service Git {
     fn common_dir(cwd: str) -> str fails { Error }
     fn is_bare_repo(dir: str) -> bool
@@ -20,8 +26,7 @@ pub service Git {
         dir: str,
         path: str,
         branch: str,
-        existing: bool,
-        from_ref: Option<str>,
+        mode: WorktreeBranchMode,
         quiet: bool,
     ) fails { Error }
     fn worktree_add_detached(dir: str, path: str, from_ref: Option<str>, quiet: bool) fails { Error }
