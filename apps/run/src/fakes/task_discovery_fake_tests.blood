@@ -1,0 +1,15 @@
+namespace run
+
+pub struct TaskDiscoveryFakeConfig {
+    pub tasks: Vec<Task> = [],
+    pub fail_with: Option<Error> = .None,
+}
+
+pub layer TaskDiscovery.Fake(move cfg: TaskDiscoveryFakeConfig): TaskDiscovery {
+    fn discover_tasks(_root: str) -> Vec<Task> fails { Error } {
+        if cfg.fail_with is .Some(err) {
+            fail err.clone()
+        }
+        cfg.tasks.clone()
+    }
+}

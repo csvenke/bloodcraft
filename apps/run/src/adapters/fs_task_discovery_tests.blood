@@ -1,7 +1,7 @@
 namespace run
 
 test "discover_all_runners aggregates tasks from all available runners" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/workspace/Api")?
         write_file("/workspace/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")?
         write_file("/workspace/Api/Api.csproj", "<Project />")?
@@ -19,7 +19,7 @@ test "discover_all_runners aggregates tasks from all available runners" {
 }
 
 test "TaskDiscovery.Live fails on missing or non-directory paths and follows directory symlinks" {
-    provide { std.sys.MemFs, AllTools, TaskDiscovery.Live } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All), TaskDiscovery.Live } {
         assert (try TaskDiscovery.discover_tasks("/does/not/exist"))
             == .Err(.Io { detail: "directory not found: /does/not/exist" })
 

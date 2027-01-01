@@ -28,7 +28,7 @@ test "parse_flake_apps handles strings with #, skips system keys, and stops on a
 }
 
 test "discover_nix combines nix/scripts (including symlinks), flake apps, and standard commands" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/repo/nix/scripts")?
         write_file("/repo/flake.nix", "{\n  apps = {\n    lint = { type = \"app\"; };\n    deploy = { type = \"app\"; };\n  };\n}\n")?
         write_file("/repo/nix/scripts/default.nix", "{}\n")?
@@ -48,7 +48,7 @@ test "discover_nix combines nix/scripts (including symlinks), flake apps, and st
         ]
     }
 
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/flake.nix", "{}\n")?
         assert discover_nix("/repo").is_empty()

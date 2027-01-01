@@ -30,7 +30,7 @@ end
 }
 
 test "discover_elixir combines aliases, standard tasks, and phoenix detection" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/phx")?
         write_file(
             "/phx/mix.exs",
@@ -54,7 +54,7 @@ test "discover_elixir combines aliases, standard tasks, and phoenix detection" {
         assert !lib_cmds.contains("mix phx.server")
     }
 
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/phx")?
         write_file("/phx/mix.exs", "defmodule A do end\n")?
         assert discover_elixir("/phx").is_empty()

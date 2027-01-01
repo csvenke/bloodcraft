@@ -1,11 +1,7 @@
 namespace run
 
-priv layer OnlyDotnet: ToolCheck {
-    fn has_tool(name: str) -> bool { name == "dotnet" }
-}
-
 test "discover_dotnet finds nested csproj dirs sorted with run then watch" {
-    provide { std.sys.MemFs, OnlyDotnet } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["dotnet"])) } {
         std.sys.Fs.make_dir_all("/repo/src/Web")?
         std.sys.Fs.make_dir_all("/repo/src/Api")?
         write_file("/repo/src/Web/Web.csproj", "<Project />")?
@@ -22,7 +18,7 @@ test "discover_dotnet finds nested csproj dirs sorted with run then watch" {
 }
 
 test "discover_dotnet uses dot for single csproj in root dir" {
-    provide { std.sys.MemFs, OnlyDotnet } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["dotnet"])) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/App.csproj", "<Project />")?
 
@@ -34,7 +30,7 @@ test "discover_dotnet uses dot for single csproj in root dir" {
 }
 
 test "discover_dotnet disambiguates directories containing multiple csproj files" {
-    provide { std.sys.MemFs, OnlyDotnet } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["dotnet"])) } {
         std.sys.Fs.make_dir_all("/repo/src/Multi")?
         write_file("/repo/App.csproj", "<Project />")?
         write_file("/repo/Extra.csproj", "<Project />")?
@@ -55,7 +51,7 @@ test "discover_dotnet disambiguates directories containing multiple csproj files
 }
 
 test "discover_dotnet skips bin, obj, node_modules, and hidden dirs" {
-    provide { std.sys.MemFs, OnlyDotnet } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["dotnet"])) } {
         std.sys.Fs.make_dir_all("/repo/src/App")?
         std.sys.Fs.make_dir_all("/repo/src/App/bin/Debug")?
         std.sys.Fs.make_dir_all("/repo/src/App/obj/Release")?
@@ -75,7 +71,7 @@ test "discover_dotnet skips bin, obj, node_modules, and hidden dirs" {
 }
 
 test "discover_dotnet returns empty when dotnet is unavailable" {
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/App.csproj", "<Project />")?
         assert discover_dotnet("/repo").is_empty()
