@@ -26,6 +26,8 @@ apps/<name>/src/
     cli_tests.blood
     <driver>.blood
     <driver>_tests.blood
+  fakes/                       # Optional: shared configurable *.Fake layers (only when reused across test files)
+    <port>_fake_tests.blood
 ```
 
 - **Single package namespace:** all files under `apps/<name>/src/**` share `namespace <name>` (matching `blood guide style`: internal subfolders keep the parent namespace without a manifest). This avoids cross-file prefix noise while keeping the directory tree explicit.
@@ -43,7 +45,7 @@ main.blood  -->  adapters/  -->  use_cases/  -->  ports/  -->  domain/
 | Ring | Allowed `needs` | Owns | Never imports or leaks |
 | --- | --- | --- | --- |
 | `domain/` | **None** (100% pure) | Entities, value objects, domain `Error`, pure invariants | `std.sys.*`, I/O, CLI flags, UI icons/formatting |
-| `ports/` | None (declares `service`s) | Narrow outbound `service` contracts in domain terms | `std.sys.IoError`, `picker.Error`, OS/library types |
+| `ports/` | None (or own/sibling port for tiny helpers) | Narrow outbound `service` contracts in domain terms + tiny port convenience helpers | `std.sys.IoError`, `picker.Error`, OS/library types |
 | `use_cases/` | **Domain ports only** | Application orchestration, fallback rules, typed domain outcomes | `std.sys.*`, third-party adapters, stdout/stderr |
 | `adapters/` | `std.sys.*`, `std.tasks.*`, `pkg/*` | CLI parsing/rendering, `*.Live` layers, pure command/env/parser helpers | Business orchestration belonging to `use_cases/` |
 | `main.blood` | Wires `provide { ... }` | `VERSION` (`// x-release-please-version`), `std.sys.Host` + `*.Live` wiring | Logic, formatting, arg parsing |
@@ -51,6 +53,7 @@ main.blood  -->  adapters/  -->  use_cases/  -->  ports/  -->  domain/
 ### Key boundary rules
 
 - **Domain-shaped ports, never 1-to-1 OS wrappers:** do not wrap `std.sys.Env` or `std.sys.Fs` into generic `Environment` or `Filesystem` ports — Blood's `std.sys.*` services are already injectable! Use `std.sys.*` directly inside driven adapters, and define *domain-shaped* ports (`Settings`, `ProjectFinder`, `WorkspaceEditor`, `PortScanner`) for what use cases actually need.
+- **Keep `use_cases/` strictly to user capabilities:** never add junk-drawer files like `use_cases/helpers.blood`. Put tiny port-query helpers (`resolve_worktree_dir`, `require_active_mission`) alongside their `service` in `ports/`, and keep pure domain helpers in `domain/`.
 - **Keep adapter-internal seams inside `adapters/`:** if a driven adapter needs an internal `service` to stay hermetic in tests (e.g. `ProcFs` under Linux `/proc` in `apps/clot/src/adapters/proc_fs.blood`), keep it in `adapters/`, not `ports/`. `ports/` is strictly for outbound contracts required by `use_cases/`.
 - **Structured domain outcomes, never pre-formatted CLI strings:** use cases never print to stdout/stderr or build user-facing text lines. Return a structured domain `enum` (e.g. `SwitchOutcome.PathSelected(str)` or `Outcome.Signaled(Vec<SignalAttempt>)`) and let `adapters/cli.blood` (and any shared `adapters/presentation.blood`) format and print it. Changing CLI copy should never break a use-case test.
 - **Translate errors & presentation at the edge:** adapters catch `std.sys.IoError`, `picker.Error`, exit statuses, etc. and map them into the flat domain `Error`. Presentation details (like Nerd Font glyphs, ANSI colors, or CLI exit codes) stay inside adapters.

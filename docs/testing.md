@@ -16,6 +16,7 @@ When writing a test feels awkward or noisy, treat it as design feedback — fix 
 | Need `Shared<Mutex<...>>` + `defer release_mutex` inside test bodies | Either a pure decision is trapped in an effect, or fakes lack a Spy service | Extract a pure function (no `needs`), or use a **Port + Spy layer** (`layer Port.Fake: Port, PortSpy`) |
 | Had to write a glue helper in `*_tests.blood` to stitch two production functions together | Production boundary is split in the wrong place | Align the port/use-case boundary with the real user behavior |
 | Need `EnvMap` setup to test simple fallback logic | Env reading is tangled into pure parsing/selection logic | Pass `Option<str>` into a pure helper (`parse_default_roots`, `select_editor`) |
+| Multiple ad-hoc fakes for the same port (`TestGit`, `CommitTestGit`, `RejectingGit`) | Adding one port method breaks every test file | Consolidate into one configurable `Port.Fake(PortFakeConfig { ... })` with defaulted fields in `src/fakes/<port>_fake_tests.blood` |
 
 ## Core rules
 
@@ -34,9 +35,9 @@ When writing a test feels awkward or noisy, treat it as design feedback — fix 
 
 ## Idiomatic Blood test-fake patterns
 
-### 1. Parameterized stub layers
+### 1. Parameterized & configurable fake layers
 
-Use constructor parameters (`move`) instead of duplicating one-off fake layers (`EmptyFinder`, `DemoFinder`, `FailingFinder`):
+Use constructor parameters (`move`) — or a defaulted `*FakeConfig` struct for larger ports — instead of duplicating one-off fake layers (`EmptyFinder`, `DemoFinder`, `FailingFinder`, `CommitTestGit`):
 
 ```blood
 pub layer Settings.Fixed(move roots: Vec<str>): Settings {
@@ -44,7 +45,21 @@ pub layer Settings.Fixed(move roots: Vec<str>): Settings {
         roots.clone()
     }
 }
+
+pub struct GitFakeConfig {
+    pub toplevel: str = "/repos/plain",
+    pub head: str = "aaaa2222",
+    pub changed: Vec<str> = [],
+    pub reject_add_intent: bool = false,
+}
+
+pub layer Git.Fake(move cfg: GitFakeConfig): Git {
+    fn toplevel(_cwd: str) -> str fails { Error } { cfg.toplevel.clone() }
+    // ...
+}
 ```
+
+When a fake is reused across multiple test files (e.g. `use_cases_tests.blood` and `cli_tests.blood`), place it in its own `src/fakes/<port>_fake_tests.blood` file (using the `*_tests.blood` suffix so Blood excludes it from release binaries and `unwired_export` lints). Keep single-file fakes `priv layer` at the bottom of their `*_tests.blood`.
 
 ### 2. Stateful Port + Spy layers (zero mutex noise in tests)
 
