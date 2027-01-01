@@ -1,10 +1,16 @@
 namespace sap
 
+@derive(Copy, Eq, Show)
+pub struct HookRunOptions {
+    pub use_direnv: bool = false,
+    pub quiet: bool = false,
+}
+
 pub service Tools {
     fn has_tool(name: str) -> bool
     fn direnv_allow(dir: str) fails { Error }
     fn nix_flake_lock(dir: str) fails { Error }
     fn nix_flake_update(dir: str) fails { Error }
     fn is_executable(path: str) -> bool
-    fn run_hook(hook_path: str, worktree_path: str, use_direnv: bool, quiet: bool) fails { Error }
+    fn run_hook(hook_path: str, worktree_path: str, options: HookRunOptions) fails { Error }
 }

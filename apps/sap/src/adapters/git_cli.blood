@@ -100,11 +100,10 @@ pub layer Git.Live: Git needs { std.sys.Process } {
         dir: str,
         path: str,
         branch: str,
-        existing: bool,
-        from_ref: Option<str>,
+        mode: WorktreeBranchMode,
         quiet: bool,
     ) fails { Error } {
-        run_git(git_in(dir, build_worktree_add_args(path, branch, existing, from_ref)), quiet)?
+        run_git(git_in(dir, build_worktree_add_args(path, branch, mode)), quiet)?
     }
 
     fn worktree_add_detached(dir: str, path: str, from_ref: Option<str>, quiet: bool) fails { Error } {
@@ -306,17 +305,18 @@ priv fn build_worktree_locked_args(path: str, branch: str) -> Vec<str> {
 priv fn build_worktree_add_args(
     path: str,
     branch: str,
-    existing: bool,
-    from_ref: Option<str>,
+    mode: WorktreeBranchMode,
 ) -> Vec<str> {
-    if existing {
-        return ["worktree", "add", "--", path.clone(), branch.clone()]
+    match mode {
+        .Existing => ["worktree", "add", "--", path.clone(), branch.clone()],
+        .Create { from_ref } => {
+            let args: Vec<str> = ["worktree", "add", "-b", branch.clone(), "--", path.clone()]
+            if from_ref is .Some(base) {
+                args.push(base.clone())
+            }
+            args
+        },
     }
-    let args: Vec<str> = ["worktree", "add", "-b", branch.clone(), "--", path.clone()]
-    if from_ref is .Some(base) {
-        args.push(base.clone())
-    }
-    args
 }
 
 priv fn build_worktree_add_detached_args(path: str, from_ref: Option<str>) -> Vec<str> {

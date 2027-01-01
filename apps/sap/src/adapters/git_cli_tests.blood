@@ -6,9 +6,9 @@ test "build_clone_args and worktree/branch/stash/sync arg builders use safe -- s
         "remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
         "--", "https://github.com/org/repo.git", ".git",
     ]
-    assert build_worktree_add_args("/r/feat", "feature/feat", false, .None) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat"]
-    assert build_worktree_add_args("/r/feat", "feature/feat", false, .Some("origin/main")) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat", "origin/main"]
-    assert build_worktree_add_args("/r/feat", "fix/bug", true, .None) == ["worktree", "add", "--", "/r/feat", "fix/bug"]
+    assert build_worktree_add_args("/r/feat", "feature/feat", .Create {}) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat"]
+    assert build_worktree_add_args("/r/feat", "feature/feat", .Create { from_ref: .Some("origin/main") }) == ["worktree", "add", "-b", "feature/feat", "--", "/r/feat", "origin/main"]
+    assert build_worktree_add_args("/r/feat", "fix/bug", .Existing) == ["worktree", "add", "--", "/r/feat", "fix/bug"]
     assert build_worktree_add_detached_args("/r/swift-zephyr", .Some("origin/main")) == ["worktree", "add", "--detach", "--", "/r/swift-zephyr", "origin/main"]
     assert build_worktree_add_detached_args("/r/swift-zephyr", .None) == ["worktree", "add", "--detach", "--", "/r/swift-zephyr"]
     assert build_worktree_add_track_args("/r/feature-pr", "feature/pr", "origin/feature/pr") == ["worktree", "add", "--track", "-b", "feature/pr", "--", "/r/feature-pr", "origin/feature/pr"]

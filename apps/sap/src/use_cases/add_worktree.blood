@@ -137,7 +137,7 @@ priv fn add_existing_worktree(
     let remote_ref = "refs/remotes/origin/${branch_name}"
 
     if Git.ref_exists(repo_base, local_ref) {
-        Git.worktree_add(resolved_cwd, target_path, branch_name, true, .None, quiet)?
+        Git.worktree_add(resolved_cwd, target_path, branch_name, .Existing, quiet)?
         return target_path
     }
 
@@ -202,7 +202,7 @@ priv fn add_new_worktree(
     validate_branch_name(branch)?
 
     let target_path = std.path.join(repo_base, raw_name)
-    Git.worktree_add(resolved_cwd, target_path, branch, false, options.from_ref, quiet)?
+    Git.worktree_add(resolved_cwd, target_path, branch, .Create { from_ref: options.from_ref.clone() }, quiet)?
     target_path
 }
 

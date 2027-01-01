@@ -82,7 +82,7 @@ pub fn run_repo_hook(repo_base: str, worktree_path: str, hook_name: str, quiet: 
 
     let envrc_path = std.path.join(worktree_path, ".envrc")
     let use_direnv = Workspace.is_file(envrc_path) && Tools.has_tool("direnv")
-    Tools.run_hook(hook_path, worktree_path, use_direnv, quiet)?
+    Tools.run_hook(hook_path, worktree_path, HookRunOptions { use_direnv, quiet })?
 }
 
 /// Writes `.hooks/after-worktree-add.sh.sample` with executable permissions if missing.

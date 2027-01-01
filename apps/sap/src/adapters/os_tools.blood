@@ -38,8 +38,8 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         (st.mode & 0o111u16) != 0u16
     }
 
-    fn run_hook(hook_path: str, worktree_path: str, use_direnv: bool, quiet: bool) fails { Error } {
-        let spec = if use_direnv {
+    fn run_hook(hook_path: str, worktree_path: str, options: HookRunOptions) fails { Error } {
+        let spec = if options.use_direnv {
             process.CommandSpec {
                 program: "direnv",
                 args: ["exec", worktree_path.clone(), hook_path.clone()],
@@ -52,7 +52,7 @@ pub layer Tools.Live: Tools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
                 cwd: .Some(worktree_path.clone()),
             }
         }
-        if quiet {
+        if options.quiet {
             run_stderr_only(move spec)?
         } else {
             run_interactive(move spec)?
