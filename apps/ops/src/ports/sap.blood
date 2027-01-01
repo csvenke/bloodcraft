@@ -5,3 +5,16 @@ pub service Sap {
     fn root(cwd: str) -> Option<str>
     fn add(cwd: str, slug: str, options: SapAddOptions) -> str fails { Error }
 }
+
+priv fn resolve_current_repo(cwd: str) -> Option<str> needs { Git, Sap } {
+    let toplevel = match try Git.toplevel(cwd) {
+        .Ok(p) => normalize_dir_path(p),
+        .Err(_) => return .None,
+    }
+    if Sap.is_available() {
+        if Sap.root(toplevel) is .Some(r) {
+            return .Some(normalize_dir_path(r))
+        }
+    }
+    .Some(toplevel)
+}

@@ -6,65 +6,29 @@ test "compute_tree_hash is deterministic and detects file content edits" {
         std.sys.write_text("/wt/src/a.blood", "v1")?
         std.sys.write_text("/wt/src/new.blood", "hello")?
 
-        let h1 = provide {
-            FakeTreeGit(
-                "abc123",
-                [" M src/a.blood", "?? src/new.blood"],
-                ["src/a.blood"],
-                ["src/new.blood"],
-            )
-        } {
-            compute_tree_hash("/wt")?
+        let git_cfg = GitFakeConfig {
+            toplevel: "/wt",
+            head: "abc123",
+            branch: "feature/x",
+            default_branch: "master",
+            porcelain: .Some([" M src/a.blood", "?? src/new.blood"]),
+            changed: ["src/a.blood"],
+            untracked: ["src/new.blood"],
         }
 
-        let h2 = provide {
-            FakeTreeGit(
-                "abc123",
-                [" M src/a.blood", "?? src/new.blood"],
-                ["src/a.blood"],
-                ["src/new.blood"],
-            )
-        } {
+        let h1 = provide { Git.Fake(git_cfg.clone()) } {
+            compute_tree_hash("/wt")?
+        }
+        let h2 = provide { Git.Fake(git_cfg.clone()) } {
             compute_tree_hash("/wt")?
         }
         assert h1 == h2
         assert h1.len() == 64u64
 
         std.sys.write_text("/wt/src/a.blood", "v2")?
-        let h3 = provide {
-            FakeTreeGit(
-                "abc123",
-                [" M src/a.blood", "?? src/new.blood"],
-                ["src/a.blood"],
-                ["src/new.blood"],
-            )
-        } {
+        let h3 = provide { Git.Fake(move git_cfg) } {
             compute_tree_hash("/wt")?
         }
         assert h3 != h1
     }
-}
-
-priv layer FakeTreeGit(
-    head: str,
-    porcelain: Vec<str>,
-    changed: Vec<str>,
-    untracked: Vec<str>,
-): Git {
-    fn toplevel(_cwd: str) -> str fails { Error } { "/wt" }
-    fn head_commit(_dir: str) -> str fails { Error } { head.clone() }
-    fn current_branch(_dir: str) -> str fails { Error } { "feature/x" }
-    fn default_branch(_dir: str) -> str fails { Error } { "master" }
-    fn is_clean(_dir: str) -> bool fails { Error } { porcelain.is_empty() }
-    fn status_porcelain(_dir: str) -> Vec<str> fails { Error } { porcelain.clone() }
-    fn changed_files(_dir: str) -> Vec<str> fails { Error } { changed.clone() }
-    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } { changed.clone() }
-    fn untracked_files(_dir: str) -> Vec<str> fails { Error } { untracked.clone() }
-    fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } {
-        parse_intent_to_add_from_porcelain(porcelain.view_of())
-    }
-    fn add_intent(_dir: str, _files: [str]) fails { Error } {}
-    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
-    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { .None }
-    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { false }
 }

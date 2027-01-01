@@ -1,0 +1,77 @@
+namespace ops
+
+pub struct GitFakeConfig {
+    pub toplevel: str = "/repos/plain",
+    pub head: str = "aaaa2222",
+    pub branch: str = "main",
+    pub default_branch: str = "main",
+    pub clean: Option<bool> = .None,
+    pub porcelain: Option<Vec<str>> = .None,
+    pub changed: Vec<str> = [],
+    pub changed_since_base: Option<Vec<str>> = .None,
+    pub untracked: Vec<str> = [],
+    pub intent_to_add: Option<Vec<str>> = .None,
+    pub reject_add_intent: bool = false,
+    pub next_commit: Option<str> = .None,
+    pub next_stash: Option<str> = .None,
+    pub paths_drifted: bool = false,
+}
+
+pub layer Git.Fake(move cfg: GitFakeConfig): Git {
+    fn toplevel(_cwd: str) -> str fails { Error } { cfg.toplevel.clone() }
+    fn head_commit(_dir: str) -> str fails { Error } { cfg.head.clone() }
+    fn current_branch(_dir: str) -> str fails { Error } { cfg.branch.clone() }
+    fn default_branch(_dir: str) -> str fails { Error } { cfg.default_branch.clone() }
+    fn is_clean(_dir: str) -> bool fails { Error } {
+        match cfg.clean {
+            .Some(v) => v,
+            .None => match cfg.porcelain {
+                .Some(lines) => lines.is_empty(),
+                .None => cfg.changed.is_empty() && cfg.untracked.is_empty(),
+            },
+        }
+    }
+    fn status_porcelain(_dir: str) -> Vec<str> fails { Error } {
+        if cfg.porcelain is .Some(lines) {
+            return lines.clone()
+        }
+        let out: Vec<str> = []
+        for f in cfg.changed {
+            out.push(" M ${f}")
+        }
+        if cfg.intent_to_add is .Some(files) {
+            for f in files {
+                out.push(" A ${f}")
+            }
+        }
+        for f in cfg.untracked {
+            out.push("?? ${f}")
+        }
+        out
+    }
+    fn changed_files(_dir: str) -> Vec<str> fails { Error } { cfg.changed.clone() }
+    fn changed_files_since(_dir: str, _rev: str) -> Vec<str> fails { Error } {
+        match cfg.changed_since_base {
+            .Some(files) => files.clone(),
+            .None => cfg.changed.clone(),
+        }
+    }
+    fn untracked_files(_dir: str) -> Vec<str> fails { Error } { cfg.untracked.clone() }
+    fn intent_to_add_files(_dir: str) -> Vec<str> fails { Error } {
+        match cfg.intent_to_add {
+            .Some(files) => files.clone(),
+            .None => match cfg.porcelain {
+                .Some(lines) => parse_intent_to_add_from_porcelain(lines.view_of()),
+                .None => [],
+            },
+        }
+    }
+    fn add_intent(_dir: str, _files: [str]) fails { Error } {
+        if cfg.reject_add_intent {
+            fail .CommandFailed { command: "git add -N", detail: "unexpected add_intent invocation" }
+        }
+    }
+    fn commit_all(_dir: str, _message: str) -> Option<str> fails { Error } { cfg.next_commit.clone() }
+    fn stash_all(_dir: str, _message: str) -> Option<str> fails { Error } { cfg.next_stash.clone() }
+    fn paths_changed_since(_dir: str, _rev: str, _paths: [str]) -> bool fails { Error } { cfg.paths_drifted }
+}

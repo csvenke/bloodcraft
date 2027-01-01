@@ -1,18 +1,23 @@
 namespace ops
 
+@derive(Eq, Show)
+pub struct TreeHashOptions {
+    pub worktree: Option<str> = .None,
+    pub save_label: Option<str> = .None,
+    pub verify_label: Option<str> = .None,
+}
+
 pub fn run_tree_hash(
     cwd: str,
-    worktree_override: Option<str>,
-    save_label: Option<str>,
-    verify_label: Option<str>,
+    options: TreeHashOptions,
 ) -> TreeHashOutcome needs { MissionStore, Host, Git } fails { Error } {
-    if save_label.is_some() && verify_label.is_some() {
+    if options.save_label.is_some() && options.verify_label.is_some() {
         fail .InvalidArgument { detail: "--save and --verify cannot be combined" }
     }
-    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
     let actual = compute_tree_hash(wt)?
 
-    if save_label is .Some(label) {
+    if options.save_label is .Some(label) {
         let stored = require_active_mission(wt)?
         let state = stored.state
         ensure_running(state)?
@@ -27,7 +32,7 @@ pub fn run_tree_hash(
         }
     }
 
-    if verify_label is .Some(label) {
+    if options.verify_label is .Some(label) {
         let stored = require_active_mission(wt)?
         let expected = try { stored.state.tree_snapshots.get(label)? } catch {
             NotFound => fail .InvalidArgument {

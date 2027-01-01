@@ -75,10 +75,10 @@ test "run_cli prints version and formats json errors cleanly" {
         std.sys.Env.Fixed(move env),
         MissionStore.Live,
         Host.Live,
-        TestGit("/repos/plain", "aaaa2222", "main", "main", true, [], [], []),
-        TestSap(false, .None, ""),
-        TestRunner(false, false),
-        TestPicker,
+        Git.Fake(GitFakeConfig {}),
+        Sap.Fake(SapFakeConfig {}),
+        GateRunner.Fake(GateRunnerFakeConfig {}),
+        Picker.Fake,
     } {
         assert run_cli(["-v"], "/repos/plain", "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"

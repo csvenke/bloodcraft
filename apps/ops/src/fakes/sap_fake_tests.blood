@@ -1,0 +1,15 @@
+namespace ops
+
+pub struct SapFakeConfig {
+    pub available: bool = false,
+    pub root: Option<str> = .None,
+    pub created_worktree: str = "",
+}
+
+pub layer Sap.Fake(move cfg: SapFakeConfig): Sap {
+    fn is_available() -> bool { cfg.available }
+    fn root(_cwd: str) -> Option<str> { cfg.root.clone() }
+    fn add(_cwd: str, _slug: str, _options: SapAddOptions) -> str fails { Error } {
+        cfg.created_worktree.clone()
+    }
+}

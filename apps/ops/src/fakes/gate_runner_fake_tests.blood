@@ -1,0 +1,44 @@
+namespace ops
+
+@derive(Copy)
+pub struct GateRunnerFakeConfig {
+    pub fail_test_gate: bool = false,
+    pub timeout_lint: bool = false,
+    pub reject_all: bool = false,
+}
+
+pub layer GateRunner.Fake(move cfg: GateRunnerFakeConfig): GateRunner {
+    fn run_gate(_worktree: str, command: str, _timeout_sec: u64) -> GateExecResult fails { Error } {
+        if cfg.reject_all {
+            fail .CommandFailed { command: command.clone(), detail: "unexpected gate execution" }
+        }
+        if cfg.timeout_lint && command.contains("lint") {
+            return GateExecResult {
+                exit_code: .None,
+                signal: .Some(9u8),
+                timed_out: true,
+                elapsed_ms: 1000u64,
+                stdout: "partial lint",
+                stderr: "",
+            }
+        }
+        if cfg.fail_test_gate && command.contains("test") {
+            return GateExecResult {
+                exit_code: .Some(1u8),
+                signal: .None,
+                timed_out: false,
+                elapsed_ms: 2500u64,
+                stdout: "",
+                stderr: "test failed",
+            }
+        }
+        GateExecResult {
+            exit_code: .Some(0u8),
+            signal: .None,
+            timed_out: false,
+            elapsed_ms: 500u64,
+            stdout: "ok",
+            stderr: "",
+        }
+    }
+}

@@ -7,6 +7,25 @@ pub struct BriefOptions {
     pub no_memory: bool = false,
 }
 
+@derive(Eq, Show)
+pub struct TaskActionOptions {
+    pub worktree: Option<str> = .None,
+    pub note: Option<str> = .None,
+    pub findings: Vec<str> = [],
+}
+
+@derive(Eq, Show)
+pub struct AbortOptions {
+    pub worktree: Option<str> = .None,
+    pub reason: Option<str> = .None,
+}
+
+@derive(Eq, Show)
+pub struct CloseOptions {
+    pub worktree: Option<str> = .None,
+    pub summary_path: Option<str> = .None,
+}
+
 pub fn mission_status(
     cwd: str,
     worktree_override: Option<str>,
@@ -65,13 +84,11 @@ pub fn mission_status(
 
 pub fn record_task_action(
     cwd: str,
-    worktree_override: Option<str>,
     target: str,
     action: str,
-    note: Option<str>,
-    move findings: Vec<str>,
+    move options: TaskActionOptions,
 ) -> TaskActionOutcome needs { MissionStore, Host, Git } fails { Error } {
-    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
     let stored = require_active_mission(wt)?
     let state = stored.state
     check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
@@ -83,8 +100,8 @@ pub fn record_task_action(
         target,
         act,
         action,
-        note,
-        move findings,
+        options.note,
+        move options.findings,
         now,
     )?
 
@@ -144,16 +161,15 @@ pub fn build_brief(
 
 pub fn abort_mission(
     cwd: str,
-    worktree_override: Option<str>,
-    reason: Option<str>,
+    options: AbortOptions,
 ) -> AbortOutcome needs { MissionStore, Host, Git } fails { Error } {
-    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
     let stored = require_active_mission(wt)?
     let state = stored.state
     let now = Host.now_rfc3339()
 
     let snapshot = capture_abort_snapshot(state)?
-    apply_abort(mut state, reason, move snapshot, now)?
+    apply_abort(mut state, options.reason, move snapshot, now)?
     MissionStore.save_state(stored.dir, state)?
 
     AbortOutcome {
@@ -161,24 +177,23 @@ pub fn abort_mission(
         status: state.status,
         worktree: state.worktree.clone(),
         closed_at: now,
-        reason: reason.clone(),
+        reason: options.reason.clone(),
     }
 }
 
 pub fn close_mission(
     cwd: str,
-    worktree_override: Option<str>,
     status_raw: str,
-    summary_path: Option<str>,
+    options: CloseOptions,
 ) -> CloseOutcome needs { MissionStore, Host, Git } fails { Error } {
     let target_status = parse_close_status(status_raw)?
 
-    let wt = resolve_worktree_dir(cwd, worktree_override)?
+    let wt = resolve_worktree_dir(cwd, options.worktree)?
     let stored = require_active_mission(wt)?
     let state = stored.state
     check_git_guardrails(state, Git.head_commit(state.worktree)?, Git.current_branch(state.worktree)?)?
 
-    let summary_extra: Option<str> = match summary_path {
+    let summary_extra: Option<str> = match options.summary_path {
         .Some(p) => .Some(Host.read_input(p)?),
         .None => .None,
     }
