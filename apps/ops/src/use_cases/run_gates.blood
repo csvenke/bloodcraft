@@ -16,7 +16,7 @@ pub fn run_gate_baseline(
     let (runs, warnings) = execute_gate_batch(
         stored,
         "baseline",
-        true,
+        .Baseline,
         options.intent_to_add,
         options.timeout_override,
     )?
@@ -48,7 +48,7 @@ pub fn run_task_gates(
     let (runs, warnings) = execute_gate_batch(
         stored,
         "task-${task_id}-run-${run_num}",
-        false,
+        .Regular,
         options.intent_to_add,
         options.timeout_override,
     )?
@@ -78,7 +78,7 @@ pub fn run_final_gates(
     let (runs, warnings) = execute_gate_batch(
         stored,
         "final-run-${run_num}",
-        false,
+        .Regular,
         options.intent_to_add,
         options.timeout_override,
     )?
@@ -97,16 +97,22 @@ pub fn run_final_gates(
     }
 }
 
+@derive(Copy, Eq)
+priv enum GateBatchMode {
+    Baseline,
+    Regular,
+}
+
 priv fn execute_gate_batch(
     stored: StoredMission,
     log_prefix: str,
-    is_baseline: bool,
+    mode: GateBatchMode,
     intent_to_add: bool,
     timeout_override: Option<u64>,
 ) -> (Vec<GateRun>, Vec<str>) needs { MissionStore, Host, Git, GateRunner } fails { Error } {
     let state = stored.state
     ensure_running(state)?
-    if is_baseline {
+    if mode is .Baseline {
         ensure_can_record_baseline(state)?
     } else if !state.gates.is_empty() && state.baseline.is_empty() {
         fail .InvalidArgument {
@@ -126,7 +132,7 @@ priv fn execute_gate_batch(
     for gate in state.gates {
         let timeout_sec = timeout_override ?? gate.timeout_sec
         let exec = GateRunner.run_gate(state.worktree, gate.command, timeout_sec)?
-        let status = if is_baseline {
+        let status = if mode is .Baseline {
             classify_baseline_result(exec.exit_code, exec.timed_out)
         } else {
             classify_gate_result(gate.name, exec.exit_code, exec.timed_out, state.baseline.view_of())

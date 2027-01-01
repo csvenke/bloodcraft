@@ -28,7 +28,11 @@ pub fn install_skill(
         if !options.force {
             if find_skill_record_hash(sync_state, target) is .Some(prev_hash) {
                 if disk_hash == prev_hash {
-                    let _ = Host.install_skill_file(target, content, options.dry_run, true)?
+                    let _ = Host.install_skill_file(
+                        target,
+                        content,
+                        InstallSkillOptions { dry_run: options.dry_run, force: true },
+                    )?
                     if !options.dry_run {
                         record_skill_install(mut sync_state, target, embedded_hash)
                     }
@@ -39,7 +43,11 @@ pub fn install_skill(
         }
     }
 
-    let result = Host.install_skill_file(target, content, options.dry_run, options.force)?
+    let result = Host.install_skill_file(
+        target,
+        content,
+        InstallSkillOptions { dry_run: options.dry_run, force: options.force },
+    )?
     if !options.dry_run {
         record_skill_install(mut sync_state, target, embedded_hash)
     }
@@ -80,7 +88,11 @@ pub fn auto_sync_installed_skills() -> Vec<str> needs { MissionStore, Host } {
         match decide_skill_sync(disk_hash, prev_hash, embedded_hash) {
             .UpToDate => (),
             .UpdateSafe => {
-                let written = try Host.install_skill_file(path, content, false, true)
+                let written = try Host.install_skill_file(
+                    path,
+                    content,
+                    InstallSkillOptions { force: true },
+                )
                 if written.is_ok() {
                     sync_state.installed[i].blake3 = embedded_hash.clone()
                     sync_state.installed[i].updated_at = now.clone()

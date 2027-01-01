@@ -104,8 +104,7 @@ pub layer Host.Live: Host needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
     fn install_skill_file(
         target: str,
         content: str,
-        dry_run: bool,
-        force: bool,
+        options: InstallSkillOptions,
     ) -> SetupResult fails { Error } {
         let existing: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(target)?) } catch {
             std.sys.IoError { kind: .NotFound, .. } => .None,
@@ -115,7 +114,7 @@ pub layer Host.Live: Host needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
             if st.kind is .Dir {
                 fail .TargetExists { path: target.clone(), kind: "directory" }
             }
-            if !force {
+            if !options.force {
                 fail .TargetExists {
                     path: target.clone(),
                     kind: file_kind_label(st.kind),
@@ -123,7 +122,7 @@ pub layer Host.Live: Host needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
             }
         }
 
-        if dry_run {
+        if options.dry_run {
             let action = if existing.is_some() { "would_overwrite" } else { "would_install" }
             return SetupResult { target_path: target.clone(), action }
         }

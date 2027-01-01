@@ -28,6 +28,12 @@ priv fn require_active_mission(worktree: str) -> StoredMission needs { MissionSt
     found
 }
 
+@derive(Copy, Eq, Show)
+pub struct InstallSkillOptions {
+    pub dry_run: bool = false,
+    pub force: bool = false,
+}
+
 pub service Host {
     fn now_rfc3339() -> str
     fn today_utc_date() -> str
@@ -38,5 +44,5 @@ pub service Host {
     fn read_regular_file(path: str) -> Option<str> fails { Error }
     fn file_exists(path: str) -> bool
     fn hash_worktree_files(worktree: str, head: str, status: [str], sorted_files: [str]) -> str fails { Error }
-    fn install_skill_file(target: str, content: str, dry_run: bool, force: bool) -> SetupResult fails { Error }
+    fn install_skill_file(target: str, content: str, options: InstallSkillOptions) -> SetupResult fails { Error }
 }
