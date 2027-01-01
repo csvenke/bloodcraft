@@ -64,19 +64,20 @@ priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
         return .PrintVersion
     }
     if parsed.shell_init is .Some(shell) {
-        return .GenerateShellInit { shell }
+        return .GenerateShellInit { shell: shell.clone() }
     }
+    let action = switch_action_from_flags(parsed)
     .SwitchProject {
         roots: parsed.paths,
-        action: switch_action_from_flags(parsed.print_path, parsed.no_update_title),
+        action,
     }
 }
 
-priv fn switch_action_from_flags(print_path: bool, no_update_title: bool) -> SwitchAction {
-    if print_path {
+priv fn switch_action_from_flags(parsed: CliArgs) -> SwitchAction {
+    if parsed.print_path {
         .PrintPath
     } else {
-        .OpenEditor { update_tab_title: !no_update_title }
+        .OpenEditor { update_tab_title: !parsed.no_update_title }
     }
 }
 
