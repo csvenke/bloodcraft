@@ -1,7 +1,7 @@
 namespace llm
 
 test "Git.Live passes --no-color --no-ext-diff and -- before branch on push" {
-    let initial = FakeProcState {
+    let initial = ProcessFakeConfig {
         next_output: std.sys.Output {
             status: .Code { code: 0 },
             stdout: "diff --git a/x b/x\n",
@@ -25,7 +25,7 @@ test "Git.Live passes --no-color --no-ext-diff and -- before branch on push" {
 }
 
 test "Git.Live.default_branch returns origin-prefixed branch" {
-    let initial = FakeProcState {
+    let initial = ProcessFakeConfig {
         next_output: std.sys.Output {
             status: .Code { code: 0 },
             stdout: "origin/trunk\n",
@@ -36,43 +36,4 @@ test "Git.Live.default_branch returns origin-prefixed branch" {
     provide { FakeProcess(move initial), Git.Live } {
         assert Git.default_branch()? == "origin/trunk"
     }
-}
-
-pub struct FakeProcState {
-    pub next_output: std.sys.Output = std.sys.Output {
-        status: .Code { code: 0 },
-        stdout: "",
-        stderr: "",
-    },
-    pub fail_io: bool = false,
-    pub recorded_args: Vec<str> = [],
-}
-
-pub service ProcessSpy {
-    fn last_args() -> Vec<str>
-}
-
-pub layer FakeProcess(move initial: FakeProcState): std.sys.Process, ProcessSpy {
-    let state: Shared<Mutex<FakeProcState>> = Shared.new_mutex(move initial)
-
-    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        let (should_fail, out) = Shared.with_mutex(state) { mut s =>
-            s.recorded_args = cmd.args.clone()
-            (s.fail_io, s.next_output.clone())
-        }
-        if should_fail {
-            fail std.sys.io(.NotFound, cmd.program)
-        }
-        out
-    }
-
-    fn last_args() -> Vec<str> {
-        Shared.with_mutex(state) { s => s.recorded_args.clone() }
-    }
-
-    fn self_path() -> str fails { std.sys.IoError } { "/bin/llm" }
-    fn pid() -> u32 { 1u32 }
-    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
-    fn ignore_sigpipe() {}
-    fn exit(_code: u8) {}
 }

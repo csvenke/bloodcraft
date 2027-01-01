@@ -53,141 +53,100 @@ test "parse_cli_command parses version, ask with hyphens, commit flags, and nest
     assert (try parse_cli_command(["gh", "pr", "--extra"])).is_err()
 }
 
-test "run_cli prints version and short help without requiring an API key" {
+test "run_cli prints version and short help without invoking Provider" {
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Empty,
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
-        Git.Fake(FakeGitState {}),
-        GitHub.Fake(FakeGitHubState {}),
+        Provider.Fake(ProviderFakeConfig { fail_with: .Some(.NoApiKey) }),
+        Git.Fake(GitFakeConfig {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        assert run_cli(["--version"], "9.9.9", false) == 0u8
+        assert run_cli(["--version"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
 
         std.sys.Stdio.Capture.clear_stdout()
 
-        assert run_cli([], "9.9.9", false) == 1u8
+        assert run_cli([], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("Usage: llm <command> [options]")
     }
 }
 
-test "run_cli runs ask and reports missing API key" {
-    let env = std.sys.EnvMap.from([("OPENROUTER_API_KEY", "test-key")])?
+test "run_cli runs ask and reports provider errors" {
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Fixed(move env),
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
-        Git.Fake(FakeGitState {}),
-        GitHub.Fake(FakeGitHubState {}),
+        Provider.Fake(ProviderFakeConfig { reply: "Use rg." }),
+        Git.Fake(GitFakeConfig {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        http.ClientStubCtrl.on_post(
-            "/api/v1/chat/completions",
-            200,
-            r#"{"choices":[{"message":{"content":"Use rg."}}]}"#,
-        )
-        assert run_cli(["ask", "how", "to", "grep?"], "9.9.9", false) == 0u8
+        assert run_cli(["ask", "how", "to", "grep?"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "Use rg.\n"
+        assert ProviderSpy.last_call().user_msg == "how to grep?"
     }
 
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Empty,
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
-        Git.Fake(FakeGitState {}),
-        GitHub.Fake(FakeGitHubState {}),
+        Provider.Fake(ProviderFakeConfig { fail_with: .Some(.NoApiKey) }),
+        Git.Fake(GitFakeConfig {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        assert run_cli(["ask", "hello"], "9.9.9", false) == 1u8
+        assert run_cli(["ask", "hello"], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("no API key found")
     }
 }
 
-test "run_cli runs gh pr end-to-end and prints PR URL" {
-    let env = std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "ant-key")])?
+test "run_cli runs gh pr and prints PR URL" {
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Fixed(move env),
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
-        Git.Fake(FakeGitState { diff_range: "diff --git a/x b/x" }),
-        GitHub.Fake(FakeGitHubState { create_output: "https://github.com/example/repo/pull/99" }),
+        Provider.Fake(ProviderFakeConfig {
+            reply: "<title>Add feature</title>\n<body>## Summary\n- Done</body>",
+        }),
+        Git.Fake(GitFakeConfig { diff_range: "diff --git a/x b/x" }),
+        GitHub.Fake(GitHubFakeConfig { create_output: "https://github.com/example/repo/pull/99" }),
     } {
-        http.ClientStubCtrl.on_post(
-            "/v1/messages",
-            200,
-            r#"{"content":[{"text":"<title>Add feature</title>\n<body>## Summary\n- Done</body>"}]}"#,
-        )
-        assert run_cli(["gh", "pr"], "9.9.9", false) == 0u8
+        assert run_cli(["gh", "pr"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "https://github.com/example/repo/pull/99\n"
     }
 }
 
-test "run_cli runs commit, commit -a, commit -p, and commit -a -p end-to-end" {
-    let commit_git = FakeGitState {
+test "run_cli runs commit, commit -a, commit -p, and commit -a -p" {
+    let commit_git = GitFakeConfig {
         staged_diff: "diff --git a/a b/a",
         rev_diff: "diff --git a/b b/b",
         branch: "feat/ABC-7-demo",
         has_parent: true,
     }
 
-    let env1 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Fixed(move env1),
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
+        Provider.Fake(ProviderFakeConfig { reply: "feat: amend commit" }),
         Git.Fake(commit_git.clone()),
-        GitHub.Fake(FakeGitHubState {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        http.ClientStubCtrl.on_post(
-            "/v1/chat/completions",
-            200,
-            r#"{"choices":[{"message":{"content":"feat: amend commit"}}]}"#,
-        )
-        assert run_cli(["commit", "-a"], "9.9.9", false) == 0u8
+        assert run_cli(["commit", "-a"], "9.9.9") == 0u8
         let snap = GitSpy.snapshot()
         assert snap.committed_msg == .Some("feat: amend commit")
         assert snap.committed_mode == .Some(.Amend)
     }
 
-    let env2 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Fixed(move env2),
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
+        Provider.Fake(ProviderFakeConfig { reply: "  feat: printed commit  \n" }),
         Git.Fake(commit_git.clone()),
-        GitHub.Fake(FakeGitHubState {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        http.ClientStubCtrl.on_post(
-            "/v1/chat/completions",
-            200,
-            r#"{"choices":[{"message":{"content":"  feat: printed commit  \n"}}]}"#,
-        )
-        assert run_cli(["commit", "-p"], "9.9.9", false) == 0u8
+        assert run_cli(["commit", "-p"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "feat: printed commit\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         assert GitSpy.snapshot().committed_msg == .None
     }
 
-    let env3 = std.sys.EnvMap.from([("OPENAI_API_KEY", "sk-test")])?
     provide {
         std.sys.Stdio.Capture,
-        std.sys.Env.Fixed(move env3),
-        http.Client.Stub(.empty()),
-        std.tasks.Tasks.Deterministic,
+        Provider.Fake(ProviderFakeConfig { reply: "fix: amended print" }),
         Git.Fake(move commit_git),
-        GitHub.Fake(FakeGitHubState {}),
+        GitHub.Fake(GitHubFakeConfig {}),
     } {
-        http.ClientStubCtrl.on_post(
-            "/v1/chat/completions",
-            200,
-            r#"{"choices":[{"message":{"content":"fix: amended print"}}]}"#,
-        )
-        assert run_cli(["commit", "-a", "-p"], "9.9.9", false) == 0u8
+        assert run_cli(["commit", "-a", "-p"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "fix: amended print\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         assert GitSpy.snapshot().committed_msg == .None
