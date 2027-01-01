@@ -21,6 +21,7 @@ In `*_tests.blood` files, apply the same rule: put the `test "..."` blocks at th
 - **Each function does one coherent thing** at one level of abstraction.
 - A high-level workflow (`switch_project`, `find_git_projects`, `run_cli`) should read like an outline of steps — never mix orchestration with byte-level quote parsing or exit-code decoding.
 - **Avoid over-fragmentation:** do not shatter a clear 10-line function into five 2-line wrappers that force readers to jump around. Split when a block represents a distinct concept, removes nesting, or extracts a pure decision that can be unit-tested directly.
+- **Use defaulted `*Options` structs for multi-option use cases:** when a use case takes multiple optional flags (e.g. `worktree`, `note`, `findings`), group them into a `pub struct <Action>Options` with field defaults (`= .None`, `= false`, `= []`). Adding a new optional flag won't cause shotgun surgery across existing callers and tests.
 
 ## 3. "Boring", Immediately Obvious Naming
 
@@ -31,6 +32,7 @@ Pick names that state *exactly* what something does on first read — never clev
   - `list_immediate_subdirectories` instead of `expand_paths`
   - `split_whitespace_fields` instead of `split_fields`
   - `run_command_best_effort` instead of `run_quiet`
+- **Avoid junk-drawer filenames:** never create `helpers.blood`, `utils.blood`, or `misc.blood`. Name files after the domain concept or user capability they own (and place tiny port-query helpers beside their `service` in `ports/`).
 - **Prefer positive booleans:** `update_tab_title: bool` instead of `no_update_title: bool` (eliminates `!no_update_title` double negatives in core code; translate CLI flags like `--no-update-title` at the CLI adapter edge).
 - **Follow the Blood Lexicon (`{"lexicon": true}` in `blood-lint.json`):**
   - Never repeat the package namespace in `pub` type names (`Action`/`Outcome` in `namespace clot`, not `ClotAction`/`ClotOutcome` — enforced by `lex_stutter_type`).
