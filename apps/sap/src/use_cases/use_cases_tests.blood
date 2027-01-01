@@ -25,20 +25,20 @@ test "clone_repo derives dir from url and rejects option-like url" {
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        Git.Fake(GitFakeConfig { common_dir: "/work/bloodworks.git/.git" }),
+        Git.Fake(GitFakeConfig { common_dir: "/work/bloodcraft.git/.git" }),
         Tools.Fake(ToolsFakeConfig {}),
     } {
         assert (try clone_repo("/work", "--upload-pack=evil", .None, InitRepoOptions {})) is .Err(.InvalidArgument)
 
         let out = clone_repo(
             "/work",
-            "git@github.com:csvenke/bloodworks.git",
+            "git@github.com:csvenke/bloodcraft.git",
             .None,
             InitRepoOptions { setup_nix: false, verbosity: .Quiet },
         )?
         assert out == .PathReady {
-            path: "/work/bloodworks.git/main",
-            notes: [.ClonedRepo { repo_base: "/work/bloodworks.git", branch: "main" }],
+            path: "/work/bloodcraft.git/main",
+            notes: [.ClonedRepo { repo_base: "/work/bloodcraft.git", branch: "main" }],
         }
     }
 }

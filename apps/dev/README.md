@@ -5,7 +5,7 @@ Fuzzy project switcher and editor launcher.
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#dev
+nix profile add github:csvenke/bloodcraft#dev
 ```
 
 ## Usage

@@ -31,7 +31,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bloodworks-${{ github.sha }}
+          name: bloodcraft-${{ github.sha }}
           path: dist/
 
   benchmark:

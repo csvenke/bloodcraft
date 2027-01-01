@@ -1,4 +1,4 @@
-/// Root workspace for bloodworks.
+/// Root workspace for bloodcraft.
 /// Shared libraries live in `pkg/*` and runnable software lives in `apps/*`.
 /// Transitive dependency capability `grants` are approved here at the workspace root.
 Workspace {

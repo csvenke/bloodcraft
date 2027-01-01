@@ -2,7 +2,7 @@
 
 **Easy to test is our #1 design priority.** If the business logic is easy to write clean, high-signal tests for, the architecture is healthy.
 
-Tests in `bloodworks` exist to **catch real bugs and survive refactors** — with as little test code as possible.
+Tests in `bloodcraft` exist to **catch real bugs and survive refactors** — with as little test code as possible.
 
 Reference implementation: [`apps/dev/src/`](../apps/dev/src/).
 

@@ -1,6 +1,6 @@
 # Architecture & CLI Conventions
 
-Every app in `bloodworks` follows **Hexagonal Architecture (Ports & Adapters)** with Clean Architecture's **inward-only Dependency Rule**, enforced at compile time by Blood's `needs { ... }` effect rows.
+Every app in `bloodcraft` follows **Hexagonal Architecture (Ports & Adapters)** with Clean Architecture's **inward-only Dependency Rule**, enforced at compile time by Blood's `needs { ... }` effect rows.
 
 Reference implementation: [`apps/dev/src/`](../apps/dev/src/).
 

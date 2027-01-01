@@ -5,7 +5,7 @@ Find and kill processes holding TCP ports.
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#clot
+nix profile add github:csvenke/bloodcraft#clot
 ```
 
 ## Usage

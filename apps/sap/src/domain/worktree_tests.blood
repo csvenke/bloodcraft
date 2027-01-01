@@ -26,10 +26,10 @@ test "validate_branch_name, validate_url, validate_ref, and worktree_dir_name_fo
 }
 
 test "repo_dir_from_url handles https, ssh, and trailing slashes" {
-    assert repo_dir_from_url("https://github.com/csvenke/bloodworks.git")? == "bloodworks.git"
-    assert repo_dir_from_url("git@github.com:csvenke/bloodworks.git/")? == "bloodworks.git"
-    assert repo_dir_from_url("git@github.com:bloodworks.git")? == "bloodworks.git"
-    assert repo_dir_from_url("https://github.com/csvenke/bloodworks")? == "bloodworks"
+    assert repo_dir_from_url("https://github.com/csvenke/bloodcraft.git")? == "bloodcraft.git"
+    assert repo_dir_from_url("git@github.com:csvenke/bloodcraft.git/")? == "bloodcraft.git"
+    assert repo_dir_from_url("git@github.com:bloodcraft.git")? == "bloodcraft.git"
+    assert repo_dir_from_url("https://github.com/csvenke/bloodcraft")? == "bloodcraft"
     assert (try repo_dir_from_url("   ///  ")).is_err()
 }
 

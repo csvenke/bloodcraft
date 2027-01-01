@@ -1,4 +1,4 @@
-/// Shared interactive fuzzy TUI picker for bloodworks apps.
+/// Shared interactive fuzzy TUI picker for bloodcraft apps.
 Package {
     name: "picker"
     src: "src"

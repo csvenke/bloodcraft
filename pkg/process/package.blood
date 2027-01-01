@@ -1,4 +1,4 @@
-/// Shared subprocess execution helpers for bloodworks apps.
+/// Shared subprocess execution helpers for bloodcraft apps.
 Package {
     name: "process"
     src: "src"

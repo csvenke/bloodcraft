@@ -1,6 +1,6 @@
 # Coding Style Playbook
 
-How we write `.blood` files and functions across `bloodworks`: Clean Code principles adapted to idiomatic Blood.
+How we write `.blood` files and functions across `bloodcraft`: Clean Code principles adapted to idiomatic Blood.
 
 Reference implementation: [`apps/dev/src/`](../apps/dev/src/).
 

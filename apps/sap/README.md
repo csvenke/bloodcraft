@@ -5,7 +5,7 @@ Opinionated bare-repo git worktree manager.
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#sap
+nix profile add github:csvenke/bloodcraft#sap
 ```
 
 ## Repository layout

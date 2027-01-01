@@ -42,7 +42,7 @@
           packages = scripts // appPackages // {
             inherit blood;
             default = pkgs.buildEnv {
-              name = "bloodworks";
+              name = "bloodcraft";
               paths = lib.attrValues appPackages;
             };
           };

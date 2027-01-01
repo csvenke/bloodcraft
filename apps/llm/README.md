@@ -5,7 +5,7 @@ Draft commits, open PRs, and ask LLMs from your shell.
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#llm
+nix profile add github:csvenke/bloodcraft#llm
 ```
 
 ## Usage

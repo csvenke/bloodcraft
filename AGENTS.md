@@ -1,4 +1,4 @@
-# bloodworks
+# bloodcraft
 
 Personal software factory monorepo where all software is written in the [Blood](https://github.com/anomalyco/blood) programming language.
 

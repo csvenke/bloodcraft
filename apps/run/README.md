@@ -5,7 +5,7 @@ Auto-discover and run scripts across any project stack.
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#run
+nix profile add github:csvenke/bloodcraft#run
 ```
 
 ## Usage

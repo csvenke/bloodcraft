@@ -1,4 +1,4 @@
-/// Shared git repository primitives for bloodworks apps.
+/// Shared git repository primitives for bloodcraft apps.
 Package {
     name: "git"
     src: "src"

@@ -1,4 +1,4 @@
-# bloodworks
+# bloodcraft
 
 Personal developer tools written in [Blood](https://github.com/anomalyco/blood).
 
@@ -16,8 +16,8 @@ Personal developer tools written in [Blood](https://github.com/anomalyco/blood).
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks       # all apps
-nix profile add github:csvenke/bloodworks#dev   # single app
+nix profile add github:csvenke/bloodcraft       # all apps
+nix profile add github:csvenke/bloodcraft#dev   # single app
 ```
 
 ## Development

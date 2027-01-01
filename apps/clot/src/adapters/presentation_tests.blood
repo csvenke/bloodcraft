@@ -1,8 +1,8 @@
 namespace clot
 
 test "shorten_home_path replaces home prefix with tilde" {
-    assert shorten_home_path("/home/chsv/repos/bloodworks", .Some("/home/chsv")) == "~/repos/bloodworks"
-    assert shorten_home_path("/home/chsv/repos/bloodworks", .Some("/home/chsv/")) == "~/repos/bloodworks"
+    assert shorten_home_path("/home/chsv/repos/bloodcraft", .Some("/home/chsv")) == "~/repos/bloodcraft"
+    assert shorten_home_path("/home/chsv/repos/bloodcraft", .Some("/home/chsv/")) == "~/repos/bloodcraft"
     assert shorten_home_path("/home/chsv", .Some("/home/chsv")) == "~"
     assert shorten_home_path("/home/chsv2/app", .Some("/home/chsv")) == "/home/chsv2/app"
     assert shorten_home_path("/var/www", .Some("/home/chsv")) == "/var/www"

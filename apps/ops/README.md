@@ -5,7 +5,7 @@ Deterministic, harness-agnostic CLI + bundled Agent Skill for running autonomous
 ## Install
 
 ```bash
-nix profile add github:csvenke/bloodworks#ops
+nix profile add github:csvenke/bloodcraft#ops
 ```
 
 `sap` is optional: when `sap` is installed and the repository is a `sap` bare-repo container, `ops init` isolates missions in a new `sap` worktree; otherwise `ops` runs in-place on the current checkout.
