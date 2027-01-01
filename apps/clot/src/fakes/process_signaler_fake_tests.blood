@@ -1,0 +1,41 @@
+namespace clot
+
+@derive(Copy, Eq, Show)
+pub struct SentSignal {
+    pub pid: u32,
+    pub signal: Signal,
+}
+
+pub service SignalerSpy {
+    fn sent() -> Vec<SentSignal>
+}
+
+@derive(Copy)
+pub struct ProcessSignalerFakeConfig {
+    pub default_result: SignalResult = .Signaled,
+    pub fail_pid: Option<u32> = .None,
+    pub deny_all: bool = false,
+}
+
+pub layer ProcessSignaler.Fake(move cfg: ProcessSignalerFakeConfig): ProcessSignaler, SignalerSpy {
+    let state: Shared<Mutex<Vec<SentSignal>>> = Shared.new_mutex([])
+
+    fn send_signal(pid: u32, signal: Signal) -> SignalResult fails { Error } {
+        if cfg.deny_all {
+            fail .PermissionDenied { pid }
+        }
+        if cfg.fail_pid is .Some(bad_pid) {
+            if pid == bad_pid {
+                fail .PermissionDenied { pid }
+            }
+        }
+        Shared.with_mutex(state) { mut log =>
+            log.push(SentSignal { pid, signal })
+        }
+        cfg.default_result
+    }
+
+    fn sent() -> Vec<SentSignal> {
+        Shared.with_mutex(state) { log => log.clone() }
+    }
+}

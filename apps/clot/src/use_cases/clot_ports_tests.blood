@@ -1,7 +1,11 @@
 namespace clot
 
 test "clot_ports interactive mode signals picked listener with requested signal" {
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.Fake } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig {}),
+    } {
         let term = clot_ports([], .CurrentUser, .SendSignal(.Term))?
         assert term == .Signaled([SignalAttempt {
             listener: node_listener(),
@@ -24,7 +28,11 @@ test "clot_ports interactive mode signals picked listener with requested signal"
 }
 
 test "clot_ports print_pid and list do not signal processes" {
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.Fake } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig {}),
+    } {
         assert clot_ports([], .CurrentUser, .PrintPid)? == .PrintedPids([1001u32])
         assert clot_ports([3000u16], .CurrentUser, .PrintPid)? == .PrintedPids([1001u32])
         assert clot_ports([5000u16, 5001u16], .CurrentUser, .PrintPid)? == .PrintedPids([2002u32])
@@ -40,13 +48,21 @@ test "clot_ports print_pid and list do not signal processes" {
 }
 
 test "clot_ports list with no listeners returns empty list without error" {
-    provide { PortScanner.Fixed(ScanReport {}), PortPicker.PickFirst, ProcessSignaler.Denied } {
+    provide {
+        PortScanner.Fixed(ScanReport {}),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { deny_all: true }),
+    } {
         assert clot_ports([], .CurrentUser, .List)? == .Listed([])
     }
 }
 
 test "clot_ports direct ports signal once per unique pid" {
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.Fake } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig {}),
+    } {
         let outcome = clot_ports([5000u16, 5001u16], .CurrentUser, .SendSignal(.Term))?
         assert outcome == .Signaled([SignalAttempt {
             listener: dotnet_5000_listener(),
@@ -58,7 +74,11 @@ test "clot_ports direct ports signal once per unique pid" {
 }
 
 test "clot_ports preserves earlier kills when a later pid fails and treats AlreadyExited as non-fatal" {
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.PartialFail(2002u32) } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { fail_pid: .Some(2002u32) }),
+    } {
         let outcome = clot_ports([3000u16, 5000u16], .CurrentUser, .SendSignal(.Term))?
         assert outcome == .Signaled([
             SignalAttempt { listener: node_listener(), signal: .Term, outcome: .Signaled },
@@ -70,7 +90,11 @@ test "clot_ports preserves earlier kills when a later pid fails and treats Alrea
         ])
     }
 
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.AlreadyExited } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { default_result: .AlreadyExited }),
+    } {
         let outcome = clot_ports([3000u16], .CurrentUser, .SendSignal(.Term))?
         assert outcome == .Signaled([SignalAttempt {
             listener: node_listener(),
@@ -81,85 +105,29 @@ test "clot_ports preserves earlier kills when a later pid fails and treats Alrea
 }
 
 test "clot_ports reports hidden, missing, empty, and cancelled failures" {
-    provide { PortScanner.Fixed(sample_report()), PortPicker.PickFirst, ProcessSignaler.Fake } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig {}),
+    } {
         assert (try clot_ports([22u16], .CurrentUser, .SendSignal(.Term))) == .Err(.PortHidden { port: 22u16 })
         assert (try clot_ports([9999u16], .CurrentUser, .SendSignal(.Term))) == .Err(.PortNotFound { port: 9999u16 })
     }
 
-    provide { PortScanner.Fixed(ScanReport {}), PortPicker.PickFirst, ProcessSignaler.Denied } {
+    provide {
+        PortScanner.Fixed(ScanReport {}),
+        PortPicker.PickFirst,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { deny_all: true }),
+    } {
         assert (try clot_ports([], .CurrentUser, .SendSignal(.Term))) == .Err(.NoListeners)
     }
 
-    provide { PortScanner.Fixed(sample_report()), PortPicker.Cancel, ProcessSignaler.Denied } {
+    provide {
+        PortScanner.Fixed(sample_report()),
+        PortPicker.Cancel,
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { deny_all: true }),
+    } {
         assert (try clot_ports([], .CurrentUser, .SendSignal(.Term))) == .Err(.Cancelled)
-    }
-}
-
-@derive(Copy, Eq, Show)
-priv struct SentSignal {
-    pid: u32,
-    signal: Signal,
-}
-
-priv service SignalerSpy {
-    fn sent() -> Vec<SentSignal>
-}
-
-pub layer PortScanner.Fixed(move report: ScanReport): PortScanner {
-    fn scan(_scope: ScanScope) -> ScanReport fails { Error } {
-        report.clone()
-    }
-}
-
-pub layer PortPicker.PickFirst: PortPicker {
-    fn pick_listener(listeners: [Listener]) -> Option<Listener> fails { Error } {
-        if listeners.is_empty() {
-            .None
-        } else {
-            .Some(listeners[0].clone())
-        }
-    }
-}
-
-priv layer PortPicker.Cancel: PortPicker {
-    fn pick_listener(_listeners: [Listener]) -> Option<Listener> fails { Error } {
-        .None
-    }
-}
-
-pub layer ProcessSignaler.Fake: ProcessSignaler, SignalerSpy {
-    let state: Shared<Mutex<Vec<SentSignal>>> = Shared.new_mutex([])
-
-    fn send_signal(pid: u32, signal: Signal) -> SignalResult fails { Error } {
-        Shared.with_mutex(state) { mut log =>
-            log.push(SentSignal { pid, signal })
-        }
-        .Signaled
-    }
-
-    fn sent() -> Vec<SentSignal> {
-        Shared.with_mutex(state) { log => log.clone() }
-    }
-}
-
-priv layer ProcessSignaler.AlreadyExited: ProcessSignaler {
-    fn send_signal(_pid: u32, _signal: Signal) -> SignalResult fails { Error } {
-        .AlreadyExited
-    }
-}
-
-pub layer ProcessSignaler.PartialFail(fail_pid: u32): ProcessSignaler {
-    fn send_signal(pid: u32, _signal: Signal) -> SignalResult fails { Error } {
-        if pid == fail_pid {
-            fail .PermissionDenied { pid }
-        }
-        .Signaled
-    }
-}
-
-priv layer ProcessSignaler.Denied: ProcessSignaler {
-    fn send_signal(pid: u32, _signal: Signal) -> SignalResult fails { Error } {
-        fail .PermissionDenied { pid }
     }
 }
 

@@ -58,7 +58,7 @@ test "run_cli prints version, handles partial signal failures, and formats error
         std.sys.Env.Empty,
         PortScanner.Fixed(move report),
         PortPicker.PickFirst,
-        ProcessSignaler.PartialFail(2002u32),
+        ProcessSignaler.Fake(ProcessSignalerFakeConfig { fail_pid: .Some(2002u32) }),
     } {
         assert run_cli(["-v"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
