@@ -1,13 +1,5 @@
 namespace run
 
-priv layer AllTools: ToolCheck {
-    fn has_tool(_name: str) -> bool { true }
-}
-
-priv layer NoTools: ToolCheck {
-    fn has_tool(_name: str) -> bool { false }
-}
-
 priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text(path, content)?
 }

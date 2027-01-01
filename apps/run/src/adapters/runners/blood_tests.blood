@@ -23,7 +23,7 @@ Package {
 }
 
 test "discover_blood discovers workspace and runnable package commands" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/ws")?
         write_file("/ws/workspace.blood", "Workspace { members: [\"apps/*\"] }\n")?
 
@@ -42,13 +42,13 @@ test "discover_blood discovers workspace and runnable package commands" {
 }
 
 test "discover_blood returns empty when tool or manifest is missing" {
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/ws")?
         write_file("/ws/workspace.blood", "Workspace {}\n")?
         assert discover_blood("/ws").is_empty()
     }
 
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/empty")?
         assert discover_blood("/empty").is_empty()
     }

@@ -1,9 +1,5 @@
 namespace run
 
-priv layer OnlyMake: ToolCheck {
-    fn has_tool(name: str) -> bool { name == "make" }
-}
-
 test "parse_makefile_targets extracts rules and skips specials, vars, patterns, and recipes" {
     let makefile = """
 # Build configuration
@@ -40,7 +36,7 @@ test "parse_makefile_targets deduplicates targets and handles CRLF" {
 }
 
 test "discover_make reads Makefile and builds tasks" {
-    provide { std.sys.MemFs, OnlyMake } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["make"])) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/Makefile", "build:\n\techo build\ntest:\n\techo test\n")?
 
@@ -58,7 +54,7 @@ test "discover_make reads Makefile and builds tasks" {
 }
 
 test "discover_make returns empty without make tool or Makefile" {
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/Makefile", "build:\n\techo hi\n")?
         assert discover_make("/repo").is_empty()

@@ -41,9 +41,9 @@ test "run_cli prints version, lists commands, and prefixes cd for non-default cw
 
     provide {
         std.sys.Stdio.Capture,
-        TaskDiscovery.Fixed(move remote),
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: remote }),
         TaskPicker.PickFirst,
-        TaskRunner.Fake(0u8),
+        TaskRunner.Fake(TaskRunnerFakeConfig {}),
     } {
         assert run_cli(["-v"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
@@ -75,18 +75,18 @@ test "run_cli forwards child exit code and reports errors to stderr" {
 
     provide {
         std.sys.Stdio.Capture,
-        TaskDiscovery.Fixed(tasks.clone()),
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: tasks.clone() }),
         TaskPicker.PickFirst,
-        TaskRunner.Fake(7u8),
+        TaskRunner.Fake(TaskRunnerFakeConfig { exit_code: 7u8 }),
     } {
         assert run_cli([], "9.9.9") == 7u8
     }
 
     provide {
         std.sys.Stdio.Capture,
-        TaskDiscovery.Fixed([]),
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig {}),
         TaskPicker.PickFirst,
-        TaskRunner.Fake(0u8),
+        TaskRunner.Fake(TaskRunnerFakeConfig {}),
     } {
         assert run_cli(["-p"], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("no runnable scripts found")
@@ -94,9 +94,9 @@ test "run_cli forwards child exit code and reports errors to stderr" {
 
     provide {
         std.sys.Stdio.Capture,
-        TaskDiscovery.Fixed(move tasks),
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks }),
         TaskPicker.Cancel,
-        TaskRunner.Fake(0u8),
+        TaskRunner.Fake(TaskRunnerFakeConfig {}),
     } {
         assert run_cli(["-p"], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("no command selected")

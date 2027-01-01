@@ -1,0 +1,29 @@
+namespace run
+
+pub service RunnerSpy {
+    fn executed() -> Option<Task>
+}
+
+@derive(Copy)
+pub struct TaskRunnerFakeConfig {
+    pub exit_code: u8 = 0u8,
+    pub fail_exec: bool = false,
+}
+
+pub layer TaskRunner.Fake(move cfg: TaskRunnerFakeConfig): TaskRunner, RunnerSpy {
+    let state: Shared<Mutex<Option<Task>>> = Shared.new_mutex(.None)
+
+    fn run_task(task: Task) -> u8 fails { Error } {
+        if cfg.fail_exec {
+            fail .ExecFailed { command: task.label.clone(), detail: "not found" }
+        }
+        Shared.with_mutex(state) { mut rec =>
+            rec = .Some(task.clone())
+        }
+        cfg.exit_code
+    }
+
+    fn executed() -> Option<Task> {
+        Shared.with_mutex(state) { rec => rec.clone() }
+    }
+}

@@ -1,0 +1,17 @@
+namespace run
+
+pub enum ToolAvailability {
+    All,
+    None,
+    Only(Vec<str>),
+}
+
+pub layer ToolCheck.Fake(move available: ToolAvailability): ToolCheck {
+    fn has_tool(name: str) -> bool {
+        match available {
+            .All => true,
+            .None => false,
+            .Only(tools) => tools.contains(name),
+        }
+    }
+}

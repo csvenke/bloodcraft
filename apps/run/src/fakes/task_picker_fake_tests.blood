@@ -1,0 +1,17 @@
+namespace run
+
+pub layer TaskPicker.PickFirst: TaskPicker {
+    fn pick_task(tasks: [Task]) -> Option<Task> fails { Error } {
+        if tasks.is_empty() {
+            .None
+        } else {
+            .Some(tasks[0].clone())
+        }
+    }
+}
+
+pub layer TaskPicker.Cancel: TaskPicker {
+    fn pick_task(_tasks: [Task]) -> Option<Task> fails { Error } {
+        .None
+    }
+}

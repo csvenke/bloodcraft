@@ -1,9 +1,5 @@
 namespace run
 
-priv layer OnlyJust: ToolCheck {
-    fn has_tool(name: str) -> bool { name == "just" }
-}
-
 test "parse_justfile_recipes extracts public recipes and skips vars, keywords, and private recipes" {
     let justfile = """
 set shell := ["bash", "-cu"]
@@ -42,7 +38,7 @@ deploy env="staging": build
 }
 
 test "discover_just reads justfile and builds tasks" {
-    provide { std.sys.MemFs, OnlyJust } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["just"])) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/justfile", "fmt:\n    echo fmt\ncheck:\n    echo check\n")?
 
@@ -60,7 +56,7 @@ test "discover_just reads justfile and builds tasks" {
 }
 
 test "discover_just returns empty without just tool" {
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/repo")?
         write_file("/repo/justfile", "fmt:\n    echo fmt\n")?
         assert discover_just("/repo").is_empty()

@@ -1,9 +1,5 @@
 namespace run
 
-priv layer OnlyNpm: ToolCheck {
-    fn has_tool(name: str) -> bool { name == "npm" }
-}
-
 test "parse_package_scripts extracts scripts in declaration order" {
     let json = "{\"name\":\"app\",\"scripts\":{\"dev\":\"vite\",\"build\":\"vite build\",\"test\":\"vitest\"}}"
     let scripts = parse_package_scripts(json)
@@ -30,7 +26,7 @@ test "parse_package_scripts ignores non-string script entries" {
 }
 
 test "detect_node_manager picks manager from lockfile and falls back to npm" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/p-npm")?
         assert detect_node_manager("/p-npm") == .Some("npm")
 
@@ -47,20 +43,20 @@ test "detect_node_manager picks manager from lockfile and falls back to npm" {
         assert detect_node_manager("/p-bun") == .Some("bun")
     }
 
-    provide { std.sys.MemFs, OnlyNpm } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.Only(["npm"])) } {
         std.sys.Fs.make_dir_all("/p-pnpm")?
         write_file("/p-pnpm/pnpm-lock.yaml", "")?
         assert detect_node_manager("/p-pnpm") == .Some("npm")
     }
 
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/p-none")?
         assert detect_node_manager("/p-none").is_none()
     }
 }
 
 test "discover_node returns tasks with script body as detail" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/app")?
         write_file("/app/package.json", "{\"scripts\":{\"dev\":\"vite\",\"lint\":\"biome check\"}}")?
         write_file("/app/bun.lock", "")?
@@ -87,12 +83,12 @@ test "discover_node returns tasks with script body as detail" {
 }
 
 test "discover_node returns empty without package.json or tool" {
-    provide { std.sys.MemFs, AllTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.All) } {
         std.sys.Fs.make_dir_all("/empty")?
         assert discover_node("/empty").is_empty()
     }
 
-    provide { std.sys.MemFs, NoTools } {
+    provide { std.sys.MemFs, ToolCheck.Fake(.None) } {
         std.sys.Fs.make_dir_all("/app")?
         write_file("/app/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")?
         assert discover_node("/app").is_empty()

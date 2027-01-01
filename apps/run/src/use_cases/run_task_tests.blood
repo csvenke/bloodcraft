@@ -1,7 +1,11 @@
 namespace run
 
 test "execute_task_workflow lists all discovered tasks without picking or executing" {
-    provide { TaskDiscovery.Fixed(sample_tasks()), TaskPicker.PickFirst, TaskRunner.Fake(0u8) } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: sample_tasks() }),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(TaskRunnerFakeConfig {}),
+    } {
         let outcome = execute_task_workflow(".", .List)?
         assert outcome == .Listed(sample_tasks())
         assert RunnerSpy.executed().is_none()
@@ -9,7 +13,11 @@ test "execute_task_workflow lists all discovered tasks without picking or execut
 }
 
 test "execute_task_workflow returns selected task for PrintCommand without executing" {
-    provide { TaskDiscovery.Fixed(sample_tasks()), TaskPicker.PickFirst, TaskRunner.Fake(0u8) } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: sample_tasks() }),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(TaskRunnerFakeConfig {}),
+    } {
         let outcome = execute_task_workflow(".", .PrintCommand)?
         assert outcome == .Printed(sample_tasks()[0].clone())
         assert RunnerSpy.executed().is_none()
@@ -17,7 +25,11 @@ test "execute_task_workflow returns selected task for PrintCommand without execu
 }
 
 test "execute_task_workflow runs selected task and forwards its exit code" {
-    provide { TaskDiscovery.Fixed(sample_tasks()), TaskPicker.PickFirst, TaskRunner.Fake(7u8) } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: sample_tasks() }),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(TaskRunnerFakeConfig { exit_code: 7u8 }),
+    } {
         let outcome = execute_task_workflow(".", .Execute)?
         assert outcome == .Executed { exit_code: 7u8 }
         assert RunnerSpy.executed() == .Some(sample_tasks()[0].clone())
@@ -25,77 +37,38 @@ test "execute_task_workflow runs selected task and forwards its exit code" {
 }
 
 test "execute_task_workflow reports NoTasks, Cancelled, Discovery Io, and Runner errors" {
-    provide { TaskDiscovery.Fixed([]), TaskPicker.PickFirst, TaskRunner.Failing } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig {}),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(TaskRunnerFakeConfig { fail_exec: true }),
+    } {
         assert (try execute_task_workflow(".", .Execute)) == .Err(.NoTasks)
     }
 
-    provide { TaskDiscovery.Fixed(sample_tasks()), TaskPicker.Cancel, TaskRunner.Failing } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: sample_tasks() }),
+        TaskPicker.Cancel,
+        TaskRunner.Fake(TaskRunnerFakeConfig { fail_exec: true }),
+    } {
         assert (try execute_task_workflow(".", .Execute)) == .Err(.Cancelled)
     }
 
     provide {
-        TaskDiscovery.Failing(.Io { detail: "directory not found: /missing" }),
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig {
+            fail_with: .Some(.Io { detail: "directory not found: /missing" }),
+        }),
         TaskPicker.PickFirst,
-        TaskRunner.Failing,
+        TaskRunner.Fake(TaskRunnerFakeConfig { fail_exec: true }),
     } {
         assert (try execute_task_workflow("/missing", .Execute)) is .Err(.Io)
     }
 
-    provide { TaskDiscovery.Fixed(sample_tasks()), TaskPicker.PickFirst, TaskRunner.Failing } {
+    provide {
+        TaskDiscovery.Fake(TaskDiscoveryFakeConfig { tasks: sample_tasks() }),
+        TaskPicker.PickFirst,
+        TaskRunner.Fake(TaskRunnerFakeConfig { fail_exec: true }),
+    } {
         assert (try execute_task_workflow(".", .Execute)) is .Err(.ExecFailed)
-    }
-}
-
-priv service RunnerSpy {
-    fn executed() -> Option<Task>
-}
-
-pub layer TaskDiscovery.Fixed(move tasks: Vec<Task>): TaskDiscovery {
-    fn discover_tasks(_root: str) -> Vec<Task> fails { Error } {
-        tasks.clone()
-    }
-}
-
-priv layer TaskDiscovery.Failing(move err: Error): TaskDiscovery {
-    fn discover_tasks(_root: str) -> Vec<Task> fails { Error } {
-        fail err.clone()
-    }
-}
-
-pub layer TaskPicker.PickFirst: TaskPicker {
-    fn pick_task(tasks: [Task]) -> Option<Task> fails { Error } {
-        if tasks.is_empty() {
-            .None
-        } else {
-            .Some(tasks[0].clone())
-        }
-    }
-}
-
-pub layer TaskPicker.Cancel: TaskPicker {
-    fn pick_task(_tasks: [Task]) -> Option<Task> fails { Error } {
-        .None
-    }
-}
-
-pub layer TaskRunner.Fake(exit_code: u8): TaskRunner, RunnerSpy {
-    let state: Shared<Mutex<Option<Task>>> = Shared.new_mutex(.None)
-
-    fn run_task(task: Task) -> u8 fails { Error } {
-        Shared.with_mutex(state) { mut rec =>
-            rec = .Some(task.clone())
-        }
-        exit_code
-    }
-
-    fn executed() -> Option<Task> {
-        Shared.with_mutex(state) { rec => rec.clone() }
-    }
-}
-
-priv layer TaskRunner.Failing: TaskRunner {
-    fn run_task(task: Task) -> u8 fails { Error } {
-        fail .ExecFailed { command: task.label.clone(), detail: "not found" }
     }
 }
 
