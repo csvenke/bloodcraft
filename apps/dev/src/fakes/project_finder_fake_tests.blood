@@ -1,0 +1,28 @@
+namespace dev
+
+pub service FinderSpy {
+    fn searched_roots() -> Vec<str>
+}
+
+pub struct ProjectFinderFakeConfig {
+    pub projects: Vec<Project> = [],
+    pub fail_with: Option<Error> = .None,
+}
+
+pub layer ProjectFinder.Fake(move cfg: ProjectFinderFakeConfig): ProjectFinder, FinderSpy {
+    let seen_roots: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+
+    fn find_projects(roots: [str]) -> Vec<Project> fails { Error } {
+        Shared.with_mutex(seen_roots) { mut log =>
+            log = [root.clone() for root in roots]
+        }
+        if cfg.fail_with is .Some(err) {
+            fail err.clone()
+        }
+        cfg.projects.clone()
+    }
+
+    fn searched_roots() -> Vec<str> {
+        Shared.with_mutex(seen_roots) { log => log.clone() }
+    }
+}

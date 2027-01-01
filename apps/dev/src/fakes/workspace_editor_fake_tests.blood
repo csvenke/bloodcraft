@@ -1,0 +1,38 @@
+namespace dev
+
+@derive(Eq, Show)
+pub struct EditorCalls {
+    pub renamed_to: Option<str> = .None,
+    pub opened_path: Option<str> = .None,
+}
+
+pub service EditorSpy {
+    fn calls() -> EditorCalls
+}
+
+pub struct WorkspaceEditorFakeConfig {
+    pub fail_with: Option<Error> = .None,
+}
+
+pub layer WorkspaceEditor.Fake(move cfg: WorkspaceEditorFakeConfig): WorkspaceEditor, EditorSpy {
+    let state: Shared<Mutex<EditorCalls>> = Shared.new_mutex(EditorCalls {})
+
+    fn rename_tab(project_name: str) {
+        Shared.with_mutex(state) { mut rec =>
+            rec.renamed_to = .Some(project_name.clone())
+        }
+    }
+
+    fn open_editor(project_path: str) fails { Error } {
+        if cfg.fail_with is .Some(err) {
+            fail err.clone()
+        }
+        Shared.with_mutex(state) { mut rec =>
+            rec.opened_path = .Some(project_path.clone())
+        }
+    }
+
+    fn calls() -> EditorCalls {
+        Shared.with_mutex(state) { rec => rec.clone() }
+    }
+}

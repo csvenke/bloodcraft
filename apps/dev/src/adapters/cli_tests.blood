@@ -55,9 +55,11 @@ test "run_cli prints version and selected path to stdout" {
     provide {
         std.sys.Stdio.Capture,
         Settings.Fixed(["/repos"]),
-        ProjectFinder.Recording([Project { name: "demo", path: "/repos/demo" }]),
+        ProjectFinder.Fake(ProjectFinderFakeConfig {
+            projects: [Project { name: "demo", path: "/repos/demo" }],
+        }),
         ProjectPicker.PickFirst,
-        WorkspaceEditor.Fake,
+        WorkspaceEditor.Fake(WorkspaceEditorFakeConfig {}),
     } {
         assert run_cli(["-v"], "9.9.9") == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "9.9.9\n"
@@ -80,9 +82,9 @@ test "run_cli reports errors on stderr and exits 1" {
     provide {
         std.sys.Stdio.Capture,
         Settings.Fixed(["/repos"]),
-        ProjectFinder.Recording([]),
+        ProjectFinder.Fake(ProjectFinderFakeConfig {}),
         ProjectPicker.PickFirst,
-        WorkspaceEditor.Fake,
+        WorkspaceEditor.Fake(WorkspaceEditorFakeConfig {}),
     } {
         assert run_cli(["-p"], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stdout_text()? == ""
@@ -92,9 +94,11 @@ test "run_cli reports errors on stderr and exits 1" {
     provide {
         std.sys.Stdio.Capture,
         Settings.Fixed(["/repos"]),
-        ProjectFinder.Recording([Project { name: "demo", path: "/repos/demo" }]),
+        ProjectFinder.Fake(ProjectFinderFakeConfig {
+            projects: [Project { name: "demo", path: "/repos/demo" }],
+        }),
         ProjectPicker.Cancel,
-        WorkspaceEditor.Fake,
+        WorkspaceEditor.Fake(WorkspaceEditorFakeConfig {}),
     } {
         assert run_cli(["-p"], "9.9.9") == 1u8
         assert std.sys.Stdio.Capture.stdout_text()? == ""

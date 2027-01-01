@@ -1,0 +1,7 @@
+namespace dev
+
+pub layer Settings.Fixed(move roots: Vec<str>): Settings {
+    fn default_search_roots() -> Vec<str> {
+        roots.clone()
+    }
+}
