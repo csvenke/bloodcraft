@@ -168,8 +168,7 @@ priv fn color_white() -> ui.tokens.PackedColor { ui.tokens.PackedColor.ansi(15) 
 
 priv fn draw_row(
     item: Item,
-    max_n: u64,
-    has_detail: bool,
+    pad_width: Option<u64>,
     is_selected: bool,
     mut v: tui.View<Msg>,
 ) {
@@ -181,7 +180,10 @@ priv fn draw_row(
     let safe_label = terminal.sanitize(item.label)
     let safe_detail = terminal.sanitize(item.detail)
     let prefix = if safe_icon.is_empty() { "" } else { "${safe_icon}  " }
-    let display_label = if has_detail { pad_label(safe_label, max_n) } else { safe_label }
+    let display_label = match pad_width {
+        .Some(max_n) => pad_label(safe_label, max_n),
+        .None => safe_label,
+    }
 
     if safe_detail.is_empty() {
         if is_selected {
@@ -225,9 +227,10 @@ priv fn draw_content(s: State, l: Layout, fixed_height: u64, mut v: tui.View<Msg
         let visible_count = std.num.min(s.filtered.len(), list_height)
         let (start, end) = visible_range(s.filtered.len(), visible_count, s.cursor)
 
+        let pad_width: Option<u64> = if s.has_detail { .Some(s.max_label_n) } else { .None }
         for i in start..end {
             let item = s.items[s.filtered[i]]
-            draw_row(item, s.max_label_n, s.has_detail, i == s.cursor, mut v)
+            draw_row(item, pad_width, i == s.cursor, mut v)
         }
         rendered_lines = end - start
     }
