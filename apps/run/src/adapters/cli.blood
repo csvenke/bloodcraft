@@ -52,15 +52,15 @@ priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
         return .PrintVersion
     }
 
+    let action = action_from_flags(parsed)
     let root = parsed.dir ?? "."
-    let action = action_from_flags(parsed.list, parsed.print_command)
     .RunTasks { root, action }
 }
 
-priv fn action_from_flags(list: bool, print_command: bool) -> Action {
-    if list {
+priv fn action_from_flags(parsed: CliArgs) -> Action {
+    if parsed.list {
         .List
-    } else if print_command {
+    } else if parsed.print_command {
         .PrintCommand
     } else {
         .Execute
