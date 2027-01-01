@@ -1,0 +1,17 @@
+namespace sap
+
+pub layer Picker.Fake(index: Option<u64>): Picker {
+    fn pick(_title: str, worktrees: [Worktree], _current_dir: str) -> Option<Worktree> fails { Error } {
+        match index {
+            .Some(i) if i < worktrees.len() => .Some(worktrees[i].clone()),
+            _ => .None,
+        }
+    }
+
+    fn pick_pr(prs: [PullRequest]) -> Option<PullRequest> fails { Error } {
+        match index {
+            .Some(i) if i < prs.len() => .Some(prs[i].clone()),
+            _ => .None,
+        }
+    }
+}

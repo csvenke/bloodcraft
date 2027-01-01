@@ -9,7 +9,7 @@ pub struct AddOptions {
     pub detach: bool = false,
     pub move_changes: bool = false,
     pub fetch: bool = false,
-    pub no_hooks: bool = false,
+    pub run_hooks: bool = true,
     pub verbosity: CommandVerbosity = .Interactive,
 }
 
@@ -44,7 +44,7 @@ pub fn add_worktree(
     }
 
     setup_worktree(repo_base, worktree_path)?
-    if !options.no_hooks {
+    if options.run_hooks {
         run_repo_hook(repo_base, worktree_path, AFTER_ADD_HOOK, quiet)?
     }
 

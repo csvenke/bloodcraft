@@ -1,0 +1,21 @@
+namespace sap
+
+@derive(Copy)
+pub struct ToolsFakeConfig {
+    pub has_nix: bool = false,
+    pub has_direnv: bool = false,
+    pub hook_executable: bool = false,
+}
+
+pub layer Tools.Fake(move cfg: ToolsFakeConfig): Tools {
+    fn has_tool(name: str) -> bool {
+        if name == "nix" { return cfg.has_nix }
+        if name == "direnv" { return cfg.has_direnv }
+        false
+    }
+    fn direnv_allow(_dir: str) fails { Error } {}
+    fn nix_flake_lock(_dir: str) fails { Error } {}
+    fn nix_flake_update(_dir: str) fails { Error } {}
+    fn is_executable(_path: str) -> bool { cfg.hook_executable }
+    fn run_hook(_hook_path: str, _worktree_path: str, _use_direnv: bool, _quiet: bool) fails { Error } {}
+}

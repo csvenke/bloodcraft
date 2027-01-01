@@ -14,10 +14,10 @@ test "open_pr switches to existing worktree when PR branch is already checked ou
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockGitHub(prs),
-        MockTools(false, false),
-        MockPicker(.Some(0)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        GitHub.Fake(move prs),
+        Tools.Fake(ToolsFakeConfig {}),
+        Picker.Fake(.Some(0)),
     } {
         let out = open_pr("/repos/app.git/main", .Some("#12"), PrOptions { verbosity: .Quiet })?
         assert out == .PathReady {
@@ -41,10 +41,10 @@ test "open_pr picks interactively and creates worktree for unchecked-out PR bran
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockGitHub(prs),
-        MockTools(false, false),
-        MockPicker(.Some(0)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        GitHub.Fake(move prs),
+        Tools.Fake(ToolsFakeConfig {}),
+        Picker.Fake(.Some(0)),
     } {
         std.sys.Fs.make_dir_all("/repos/app.git/main")?
         let out = open_pr("/repos/app.git/main", .None, PrOptions { verbosity: .Quiet })?
@@ -70,15 +70,15 @@ test "open_pr rejects fork PRs, missing explicit PRs, empty list, and cancelled 
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockGitHub(fork_prs),
-        MockTools(false, false),
-        MockPicker(.Some(0)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        GitHub.Fake(move fork_prs),
+        Tools.Fake(ToolsFakeConfig {}),
+        Picker.Fake(.Some(0)),
     } {
         assert (try open_pr("/repos/app.git/main", .Some("99"), PrOptions {})) is .Err(.InvalidArgument)
         assert (try open_pr("/repos/app.git/main", .Some("404"), PrOptions {})) is .Err(.CommandFailed)
 
-        let cancel_res = provide { MockPicker(.None) } {
+        let cancel_res = provide { Picker.Fake(.None) } {
             try open_pr("/repos/app.git/main", .None, PrOptions {})
         }
         assert cancel_res == .Err(.Cancelled)
@@ -88,26 +88,11 @@ test "open_pr rejects fork PRs, missing explicit PRs, empty list, and cancelled 
         std.sys.MemFs,
         std.sys.Random.Fixed,
         Workspace.Live,
-        MockGit("/repos/app.git/.git", sample_worktrees(), "main", true, true),
-        MockGitHub([]),
-        MockTools(false, false),
-        MockPicker(.Some(0)),
+        Git.Fake(GitFakeConfig { worktrees: sample_worktrees() }),
+        GitHub.Fake([]),
+        Tools.Fake(ToolsFakeConfig {}),
+        Picker.Fake(.Some(0)),
     } {
         assert (try open_pr("/repos/app.git/main", .None, PrOptions {})) is .Err(.InvalidArgument)
-    }
-}
-
-pub layer MockGitHub(prs: Vec<PullRequest>): GitHub {
-    fn list_prs(_dir: str) -> Vec<PullRequest> fails { Error } {
-        prs.clone()
-    }
-
-    fn view_pr(_dir: str, number: u64) -> PullRequest fails { Error } {
-        for pr in prs {
-            if pr.number == number {
-                return pr.clone()
-            }
-        }
-        fail .CommandFailed { command: "gh pr", detail: "pull request #${number} not found" }
     }
 }
