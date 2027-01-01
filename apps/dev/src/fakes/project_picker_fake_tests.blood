@@ -1,0 +1,17 @@
+namespace dev
+
+pub layer ProjectPicker.PickFirst: ProjectPicker {
+    fn pick_project(projects: [Project]) -> Option<Project> fails { Error } {
+        if projects.is_empty() {
+            .None
+        } else {
+            .Some(projects[0].clone())
+        }
+    }
+}
+
+pub layer ProjectPicker.Cancel: ProjectPicker {
+    fn pick_project(_projects: [Project]) -> Option<Project> fails { Error } {
+        .None
+    }
+}
