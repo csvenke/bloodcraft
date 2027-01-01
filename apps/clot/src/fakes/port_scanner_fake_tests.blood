@@ -1,0 +1,7 @@
+namespace clot
+
+pub layer PortScanner.Fixed(move report: ScanReport): PortScanner {
+    fn scan(_scope: ScanScope) -> ScanReport fails { Error } {
+        report.clone()
+    }
+}

@@ -1,0 +1,17 @@
+namespace clot
+
+pub layer PortPicker.PickFirst: PortPicker {
+    fn pick_listener(listeners: [Listener]) -> Option<Listener> fails { Error } {
+        if listeners.is_empty() {
+            .None
+        } else {
+            .Some(listeners[0].clone())
+        }
+    }
+}
+
+pub layer PortPicker.Cancel: PortPicker {
+    fn pick_listener(_listeners: [Listener]) -> Option<Listener> fails { Error } {
+        .None
+    }
+}
