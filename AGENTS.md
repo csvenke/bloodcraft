@@ -4,7 +4,7 @@ Personal software factory monorepo where all software is written in the [Blood](
 
 ## Blood version & language reference
 
-- **Pinned toolchain:** Blood `v0.0.28` (defined in `nix/blood.nix`).
+- **Pinned toolchain:** Blood `v0.0.30` (defined in `nix/blood.nix`).
 - **Required reading before writing `.blood` code:** read `.agents/skills/blood/SKILL.md` (and `.agents/skills/blood/references/*.md` when hitting syntax, ownership, or error diagnostics). Blood is pre-alpha; never guess syntax or stdlib APIs from memory.
 
 ## Repository layout
