@@ -1,6 +1,6 @@
 namespace ops
 
-priv const VERSION: str = "0.1.0" // x-release-please-version
+priv const VERSION: str = "0.1.1" // x-release-please-version
 
 pub fn main() -> u8 {
     provide {
