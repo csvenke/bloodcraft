@@ -95,18 +95,18 @@ priv fn parse_cli_command(args: [str]) -> CliCommand fails { cli.Usage } {
     }
 
     let scope = if parsed.all { ScanScope.AllUsers } else { ScanScope.CurrentUser }
-    let action = clot_action_from_flags(parsed.list, parsed.print_pid, parsed.force)
+    let action = clot_action_from_flags(parsed)
     .Clot { raw_ports: parsed.ports, scope, action }
 }
 
-priv fn clot_action_from_flags(list: bool, print_pid: bool, force: bool) -> Action {
-    if list {
+priv fn clot_action_from_flags(parsed: CliArgs) -> Action {
+    if parsed.list {
         return .List
     }
-    if print_pid {
+    if parsed.print_pid {
         return .PrintPid
     }
-    if force {
+    if parsed.force {
         .SendSignal(.Kill)
     } else {
         .SendSignal(.Term)
